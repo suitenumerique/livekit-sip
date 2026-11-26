@@ -656,7 +656,10 @@ func (e *SipBin) earlyReinvite(self *gst.Bin) {
 	go func() {
 		defer e.wg.Done()
 
-		time.Sleep(500 * time.Millisecond) // give time to device for internal processing. should not be necessary but sip implementation are broken half of the time
+		if !waitEarlyReinviteAck(weakself, weake, transactionID) {
+			return
+		}
+		time.Sleep(earlyReinviteDelay)
 
 		self := gst.ToGstBin(weakself.Get())
 		e := weake.Value()
@@ -720,6 +723,27 @@ func (e *SipBin) earlyReinvite(self *gst.Bin) {
 		e.transaction.SetPending(TransactionPendingKindAnswer)
 		self.Log(CAT, gst.LevelInfo, "Early reinvite offer sent successfully")
 	}()
+}
+
+var earlyReinviteDelay = 2 * time.Second
+
+func waitEarlyReinviteAck(weakself *glib.WeakRef, weake weak.Pointer[SipBin], transactionID uint64) bool {
+	self := gst.ToGstBin(weakself.Get())
+	e := weake.Value()
+	if self == nil || self.Instance() == nil || e == nil {
+		return false
+	}
+	unlock, err := e.transaction.WaitReady()
+	if err != nil {
+		self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to wait for the ACK before the early reinvite\nerr=%v", err))
+		return false
+	}
+	acked := e.transactionID.Load() == transactionID
+	unlock()
+	if !acked {
+		self.Log(CAT, gst.LevelInfo, fmt.Sprintf("Not sending early reinvite offer because the device renegotiated first\ncurrent=%d\nexpected=%d", e.transactionID.Load(), transactionID))
+	}
+	return acked
 }
 
 func (e *SipBin) clearTracks(self *gst.Bin) {
