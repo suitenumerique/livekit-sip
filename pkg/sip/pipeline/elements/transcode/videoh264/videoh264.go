@@ -317,7 +317,7 @@ func (e *VideoH264) Constructed(instance *glib.Object) {
 		}
 		e.requestEncoderKeyframe(self)
 		if e.usage == UsageScreenshare {
-			e.scheduleKeyframeBurst(wself, eweak)
+			e.scheduleFollowUpKeyframe(wself, eweak)
 		}
 	}); err != nil {
 		self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to connect notify::caps signal\nerr=%v", err))
@@ -447,20 +447,22 @@ func (e *VideoH264) SetProperty(instance *glib.Object, id uint, value *glib.Valu
 	}
 }
 
-// scheduleKeyframeBurst requests IDRs during the first 10s after the slides
-// stream is negotiated, so a device that switches to content late (BFCP
-// floor, layout change) gets a keyframe within a second or two.
-func (e *VideoH264) scheduleKeyframeBurst(wself *glib.WeakRef, eweak weak.Pointer[VideoH264]) {
-	for _, i := range []int{1, 2, 3, 5, 7, 10} {
-		time.AfterFunc(time.Duration(i)*time.Second, func() {
-			self := gst.ToGstBin(wself.Get())
-			e := eweak.Value()
-			if self == nil || e == nil {
-				return
-			}
-			e.requestEncoderKeyframe(self)
-		})
-	}
+// followUpKeyframeDelay is when the slides encoder sends one more IDR after
+// its stream is negotiated.
+const followUpKeyframeDelay = 2 * time.Second
+
+// scheduleFollowUpKeyframe requests one IDR followUpKeyframeDelay after the
+// slides stream is negotiated, for a device that switches to content late
+// (BFCP floor, layout change) without asking for a keyframe.
+func (e *VideoH264) scheduleFollowUpKeyframe(wself *glib.WeakRef, eweak weak.Pointer[VideoH264]) {
+	time.AfterFunc(followUpKeyframeDelay, func() {
+		self := gst.ToGstBin(wself.Get())
+		e := eweak.Value()
+		if self == nil || e == nil {
+			return
+		}
+		e.requestEncoderKeyframe(self)
+	})
 }
 
 // watchKeyframes logs every keyframe request reaching x264enc and the size
