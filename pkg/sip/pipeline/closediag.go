@@ -105,6 +105,26 @@ func (p *Pipeline) disconnectRoom() {
 	}
 }
 
+func flushSinkPads(pipeline *gst.Pipeline) int {
+	elems, err := pipeline.GetElementsRecursive()
+	if err != nil {
+		return 0
+	}
+	flushed := 0
+	for _, e := range elems {
+		pads, err := e.GetSinkPads()
+		if err != nil {
+			continue
+		}
+		for _, pad := range pads {
+			if pad.SendEvent(gst.NewFlushStartEvent()) {
+				flushed++
+			}
+		}
+	}
+	return flushed
+}
+
 func parkElements(elems []*gst.Element) int {
 	parkedMu.Lock()
 	defer parkedMu.Unlock()

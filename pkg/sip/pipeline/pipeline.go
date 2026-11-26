@@ -283,9 +283,12 @@ func (p *Pipeline) Close() error {
 	}
 	if !closed {
 		logStuckClose(pipeline, step.Load().(string))
+		p.disconnectRoom()
 		pipeline.Log(CAT, gst.LevelWarning, "Timeout waiting for pipeline to set to null state, sending flush event")
 		go func() {
-			p.Pipeline().SendEvent(gst.NewFlushStartEvent())
+			pipeline.SendEvent(gst.NewFlushStartEvent())
+			flushed := flushSinkPads(pipeline)
+			pipeline.Log(CAT, gst.LevelWarning, fmt.Sprintf("Sent flush start to the sink pads of a stuck pipeline\npads=%d", flushed))
 		}()
 		select {
 		case <-done:
@@ -320,7 +323,6 @@ func (p *Pipeline) Close() error {
 	var keep []*gst.Element
 	if !closed {
 		keep = p.captureElements()
-		p.disconnectRoom()
 	}
 
 	if !closed && p.cleanup != nil {
@@ -406,11 +408,6 @@ func New(ctx context.Context, log logger.Logger, sipOpt SipOpt, sipCallID string
 	}
 	p.cleanup = p.cleanupChains
 
-	go func() {
-		<-p.ctx.Done()
-		p.Close()
-	}()
-
 	p.SetLogHandler()
 
 	p.pipeline.Log(CAT, gst.LevelDebug, "Setting up bus")
@@ -431,6 +428,7 @@ func New(ctx context.Context, log logger.Logger, sipOpt SipOpt, sipCallID string
 	p.SipIo, err = AddChain(p, NewSipInput(log, p, sipOpt))
 	if err != nil {
 		p.pipeline.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to add SIP IO chain\nerr=%v", err))
+		p.abortNew()
 		return nil, err
 	}
 
@@ -438,6 +436,7 @@ func New(ctx context.Context, log logger.Logger, sipOpt SipOpt, sipCallID string
 	p.WebrtcIo, err = AddChain(p, NewWebrtcIo(log, p))
 	if err != nil {
 		p.pipeline.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to add WebRTC IO chain\nerr=%v", err))
+		p.abortNew()
 		return nil, err
 	}
 
@@ -445,6 +444,7 @@ func New(ctx context.Context, log logger.Logger, sipOpt SipOpt, sipCallID string
 	p.IOManager, err = AddChain(p, NewIOChain(log, p))
 	if err != nil {
 		p.pipeline.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to add IO chain\nerr=%v", err))
+		p.abortNew()
 		return nil, err
 	}
 
@@ -464,12 +464,30 @@ func New(ctx context.Context, log logger.Logger, sipOpt SipOpt, sipCallID string
 		p.IOManager,
 	); err != nil {
 		p.pipeline.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to link chains\nerr=%v", err))
+		p.abortNew()
 		return nil, err
 	}
+
+	go func() {
+		<-p.ctx.Done()
+		p.Close()
+	}()
 
 	p.pipeline.Log(CAT, gst.LevelDebug, "Pipeline created")
 
 	return p, nil
+}
+
+func (p *Pipeline) abortNew() {
+	p.closed.Break()
+	p.cancel()
+	if p.debugSrv != nil {
+		p.debugSrv.Stop(context.Background())
+	}
+	if err := p.pipeline.SetState(gst.StateNull); err != nil {
+		p.pipeline.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to set a pipeline that could not be built to null state\nerr=%v", err))
+	}
+	p.CloseBus()
 }
 
 func (p *Pipeline) cleanupChains() error {
