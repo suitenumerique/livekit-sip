@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 	"weak"
 
 	"github.com/go-gst/go-glib/glib"
@@ -13,6 +14,11 @@ import (
 	"github.com/livekit/sip/pkg/config"
 	"github.com/livekit/sip/pkg/sip/pipeline/elements/hop"
 	"github.com/samber/lo"
+)
+
+const (
+	hopReleaseWait      = time.Second
+	hopReleaseCloseWait = 2 * time.Second
 )
 
 func NewSipInput(log logger.Logger, parent *Pipeline, opts SipOpt) *SipIo {
@@ -62,6 +68,8 @@ type SipIo struct {
 
 	hopMu sync.Mutex
 	hops  map[string]*Hop
+
+	hopReleases releaseQueue
 }
 
 func makeH264HighCaps() *gst.Caps {
@@ -215,6 +223,11 @@ func (sio *SipIo) binPadAddedRecvRtpSrc(_ *gst.Element, pad *gst.Pad) {
 
 	sio.log.Debugw("Received new recv RTP src pad on rtpbin", "session", session, "ssrc", ssrc, "pt", pt)
 
+	hopKey := fmt.Sprintf("%d_%d_%d", session, ssrc, pt)
+	if !sio.hopReleases.wait(hopKey, hopReleaseWait) {
+		sio.log.Warnw("Previous hop of a new recv RTP pad is still being released", nil, "session", session, "ssrc", ssrc, "pt", pt)
+	}
+
 	sio.hopMu.Lock()
 	defer sio.hopMu.Unlock()
 
@@ -222,7 +235,7 @@ func (sio *SipIo) binPadAddedRecvRtpSrc(_ *gst.Element, pad *gst.Pad) {
 	prefix := fmt.Sprintf("%d_%d_", session, ssrc)
 	switched := false
 	for key := range sio.hops {
-		if strings.HasPrefix(key, prefix) && key != fmt.Sprintf("%d_%d_%d", session, ssrc, pt) {
+		if strings.HasPrefix(key, prefix) && key != hopKey {
 			sio.log.Infow("Payload type switch detected on receive stream", "session", session, "ssrc", ssrc, "newPt", pt, "existingHop", key)
 			switched = true
 		}
@@ -264,7 +277,7 @@ func (sio *SipIo) binPadAddedRecvRtpSrc(_ *gst.Element, pad *gst.Pad) {
 		sio.log.Warnw("Failed to sync hop sink state with parent pipeline for new recv RTP pad", nil, "session", session, "ssrc", ssrc, "pt", pt)
 	}
 
-	sio.hops[fmt.Sprintf("%d_%d_%d", session, ssrc, pt)] = &Hop{
+	sio.hops[hopKey] = &Hop{
 		srcPad:  pad,
 		src:     hopSrc,
 		sink:    hopSink,
@@ -291,32 +304,40 @@ func (sio *SipIo) binPadRemoved(_ *gst.Element, pad *gst.Pad) {
 
 	sio.log.Debugw("Received removed recv RTP src pad on rtpbin", "session", session, "ssrc", ssrc, "pt", pt)
 
-	sio.hopMu.Lock()
-	defer sio.hopMu.Unlock()
-
 	hopKey := fmt.Sprintf("%d_%d_%d", session, ssrc, pt)
+	sio.hopMu.Lock()
 	hop, ok := sio.hops[hopKey]
+	delete(sio.hops, hopKey)
+	sio.hopMu.Unlock()
 	if !ok {
 		sio.log.Warnw("Received removed recv RTP src pad on rtpbin, but no matching hop was found", nil, "session", session, "ssrc", ssrc, "pt", pt)
 		return
 	}
 
-	if sio.pipeline.IOManager != nil && sio.pipeline.IOManager.SipController != nil && hop.sinkPad.GetParent().Instance() != nil {
-		sio.pipeline.IOManager.SipController.ReleaseRequestPad(hop.sinkPad)
+	var controller *gst.Element
+	if sio.pipeline.IOManager != nil {
+		controller = sio.pipeline.IOManager.SipController
 	}
-
-	for _, elem := range []*gst.Element{hop.sink, hop.src} {
-		if err := elem.SetState(gst.StateNull); err != nil {
-			sio.log.Errorw("Failed to set hop element to NULL state for removed recv RTP pad", err, "session", session, "ssrc", ssrc, "pt", pt)
+	pipeline := sio.pipeline.Pipeline()
+	sio.hopReleases.add(hopKey, func() {
+		if controller != nil && hop.sinkPad.GetParent().Instance() != nil {
+			controller.ReleaseRequestPad(hop.sinkPad)
 		}
-		if err := sio.pipeline.Pipeline().Remove(elem); err != nil {
-			sio.log.Errorw("Failed to remove hop element from pipeline for removed recv RTP pad", err, "session", session, "ssrc", ssrc, "pt", pt)
-		}
-	}
-	sio.hops[hopKey] = nil
-	delete(sio.hops, hopKey)
 
-	sio.log.Infow("Unlinked and removed hop for removed recv RTP src pad on rtpbin", "session", session, "ssrc", ssrc, "pt", pt)
+		for _, elem := range []*gst.Element{hop.sink, hop.src} {
+			if err := elem.SetState(gst.StateNull); err != nil {
+				sio.log.Errorw("Failed to set hop element to NULL state for removed recv RTP pad", err, "session", session, "ssrc", ssrc, "pt", pt)
+			}
+			if pipeline == nil {
+				continue
+			}
+			if err := pipeline.Remove(elem); err != nil {
+				sio.log.Errorw("Failed to remove hop element from pipeline for removed recv RTP pad", err, "session", session, "ssrc", ssrc, "pt", pt)
+			}
+		}
+
+		sio.log.Infow("Unlinked and removed hop for removed recv RTP src pad on rtpbin", "session", session, "ssrc", ssrc, "pt", pt)
+	})
 }
 
 func (sio *SipIo) onAvailableMedia(camera, microphone, screenshare, screenshareAudio bool) {
@@ -397,6 +418,9 @@ func (sio *SipIo) Link() error {
 
 // Close implements [GstChain].
 func (sio *SipIo) Close() error {
+	if !sio.hopReleases.waitAll(hopReleaseCloseWait) {
+		sio.log.Warnw("Hop releases still running while closing SIP IO", nil)
+	}
 	if err := sio.pipeline.Pipeline().RemoveMany(
 		sio.SipBin,
 	); err != nil {
