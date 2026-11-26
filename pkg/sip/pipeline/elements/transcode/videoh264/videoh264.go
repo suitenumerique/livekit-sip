@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 	"weak"
 
@@ -64,6 +65,12 @@ const (
 	cameraPaceSpread      = 100 * time.Millisecond
 	screensharePaceSpread = 200 * time.Millisecond
 	pacerQueueBytes       = 4 << 20
+
+	// keyframeRequestMargin is added to the pacing spread and two round trips
+	// to tell a device keyframe request sent before the last keyframe could
+	// reach the device.
+	keyframeRequestMargin = 300 * time.Millisecond
+	maxKeyframeRequestRTT = time.Second
 )
 
 type VideoH264 struct {
@@ -94,6 +101,9 @@ type VideoH264 struct {
 
 	keyframeMu      sync.Mutex
 	lastKeyframeReq time.Time
+	lastKeyframeOut time.Time
+
+	rttMs atomic.Int64
 }
 
 func (e *VideoH264) New() glib.GoObjectSubclass {
@@ -364,7 +374,7 @@ func (e *VideoH264) Constructed(instance *glib.Object) {
 
 	ghostSrc.Pad.AddProbe(gst.PadProbeTypeEventUpstream, func(_ *gst.Pad, info *gst.PadProbeInfo) gst.PadProbeReturn {
 		ev := info.GetEvent()
-		if ev == nil || !ev.HasName("vopenia-link-feedback") {
+		if ev == nil {
 			return gst.PadProbeOK
 		}
 		self := gst.ToGstBin(wself.Get())
@@ -372,7 +382,13 @@ func (e *VideoH264) Constructed(instance *glib.Object) {
 		if self == nil || e == nil {
 			return gst.PadProbeOK
 		}
-		e.onLinkFeedback(self, ev.GetStructure())
+		switch {
+		case ev.HasName("vopenia-link-feedback"):
+			e.onLinkFeedback(self, ev.GetStructure())
+		case ev.HasName("GstForceKeyUnit") && e.keyframeInFlight(time.Now()):
+			self.Log(CAT, gst.LevelDebug, "Ignored a device keyframe request sent before the last keyframe could arrive")
+			return gst.PadProbeDrop
+		}
 		return gst.PadProbeOK
 	})
 }
@@ -481,6 +497,7 @@ func (e *VideoH264) watchKeyframes(self *gst.Bin) {
 		}
 		return gst.PadProbeOK
 	})
+	eweak := weak.Make(e)
 	var lastKeyframe time.Time
 	pad.AddProbe(gst.PadProbeTypeBuffer, func(_ *gst.Pad, info *gst.PadProbeInfo) gst.PadProbeReturn {
 		buf := info.GetBuffer()
@@ -488,6 +505,11 @@ func (e *VideoH264) watchKeyframes(self *gst.Bin) {
 			return gst.PadProbeOK
 		}
 		now := time.Now()
+		if e := eweak.Value(); e != nil {
+			e.keyframeMu.Lock()
+			e.lastKeyframeOut = now
+			e.keyframeMu.Unlock()
+		}
 		var since time.Duration
 		if !lastKeyframe.IsZero() {
 			since = now.Sub(lastKeyframe)
@@ -498,6 +520,19 @@ func (e *VideoH264) watchKeyframes(self *gst.Bin) {
 		}
 		return gst.PadProbeOK
 	})
+}
+
+// keyframeInFlight reports whether the last keyframe left the encoder less
+// than the pacing spread, two round trips and keyframeRequestMargin ago.
+func (e *VideoH264) keyframeInFlight(now time.Time) bool {
+	e.keyframeMu.Lock()
+	last := e.lastKeyframeOut
+	e.keyframeMu.Unlock()
+	if last.IsZero() {
+		return false
+	}
+	rtt := min(time.Duration(e.rttMs.Load())*time.Millisecond, maxKeyframeRequestRTT)
+	return now.Sub(last) < e.paceSpread()+2*rtt+keyframeRequestMargin
 }
 
 // requestEncoderKeyframe sends an upstream force-key-unit event to x264enc,
@@ -567,6 +602,9 @@ func (e *VideoH264) onLinkFeedback(self *gst.Bin, st *gst.Structure) {
 	budget := structIntField(st, "budget-kbps")
 	loss := structIntField(st, "fraction-lost")
 	rtt := structIntField(st, "rtt-ms")
+	if rtt > 0 {
+		e.rttMs.Store(int64(rtt))
+	}
 
 	e.bitrateMu.Lock()
 	defer e.bitrateMu.Unlock()
