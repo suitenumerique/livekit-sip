@@ -137,10 +137,10 @@ func (p *Pipeline) GetStats() (*CallStats, error) {
 	return p.readStats()
 }
 
-func (p *Pipeline) getStats() (*CallStats, error) {
-	structureVal, err := p.SipIo.SipBin.Emit("stats")
+func (p *Pipeline) getStats(pipeline *gst.Pipeline, bin statsEmitter) (*CallStats, error) {
+	structureVal, err := bin.Emit("stats")
 	if err != nil {
-		p.pipeline.Log(CAT, gst.LevelWarning, fmt.Sprintf("Failed to emit stats signal\nerr=%v", err))
+		pipeline.Log(CAT, gst.LevelWarning, fmt.Sprintf("Failed to emit stats signal\nerr=%v", err))
 		return nil, err
 	}
 	if structureVal == nil {
@@ -149,7 +149,7 @@ func (p *Pipeline) getStats() (*CallStats, error) {
 
 	structure, ok := structureVal.(*gst.Structure)
 	if !ok {
-		p.pipeline.Log(CAT, gst.LevelWarning, fmt.Sprintf("Failed to convert stats signal result to GstStructure\ntype=%T\nvalue=%v", structureVal, structureVal))
+		pipeline.Log(CAT, gst.LevelWarning, fmt.Sprintf("Failed to convert stats signal result to GstStructure\ntype=%T\nvalue=%v", structureVal, structureVal))
 		return nil, fmt.Errorf("failed to convert stats signal result to GstStructure")
 	}
 
@@ -169,12 +169,12 @@ func (p *Pipeline) getStats() (*CallStats, error) {
 		}
 		av, ok := statsVal.(glib.ArbitraryValue)
 		if !ok {
-			p.pipeline.Log(CAT, gst.LevelWarning, fmt.Sprintf("Expected ArbitraryValue\nkind=%s\ntype=%T\nvalue=%v", stats.kind.String(), statsVal, statsVal))
+			pipeline.Log(CAT, gst.LevelWarning, fmt.Sprintf("Expected ArbitraryValue\nkind=%s\ntype=%T\nvalue=%v", stats.kind.String(), statsVal, statsVal))
 			continue
 		}
 		sessionStats, ok := av.Data.(*sipbin.RTPSessionStats)
 		if !ok {
-			p.pipeline.Log(CAT, gst.LevelWarning, fmt.Sprintf("Wrong inner type\nkind=%s\ntype=%T", stats.kind.String(), av.Data))
+			pipeline.Log(CAT, gst.LevelWarning, fmt.Sprintf("Wrong inner type\nkind=%s\ntype=%T", stats.kind.String(), av.Data))
 			continue
 		}
 		if sessionStats != nil {
@@ -187,14 +187,14 @@ func (p *Pipeline) getStats() (*CallStats, error) {
 		}
 		caps, ok := capsVal.(*gst.Caps)
 		if !ok {
-			p.pipeline.Log(CAT, gst.LevelWarning, fmt.Sprintf("Expected GstCaps\nkind=%s\ntype=%T\nvalue=%v", stats.kind.String(), capsVal, capsVal))
+			pipeline.Log(CAT, gst.LevelWarning, fmt.Sprintf("Expected GstCaps\nkind=%s\ntype=%T\nvalue=%v", stats.kind.String(), capsVal, capsVal))
 			continue
 		}
 		for i := range caps.GetSize() {
 			st := caps.GetStructureAt(i)
 			pt, err := st.GetInt("payload")
 			if err != nil {
-				p.pipeline.Log(CAT, gst.LevelWarning, fmt.Sprintf("Failed to get payload type from caps structure\nkind=%s\nstructure_index=%d\nerr=%v", stats.kind.String(), i, err))
+				pipeline.Log(CAT, gst.LevelWarning, fmt.Sprintf("Failed to get payload type from caps structure\nkind=%s\nstructure_index=%d\nerr=%v", stats.kind.String(), i, err))
 				continue
 			}
 			(*stats.ptCaps)[pt] = st.String()
@@ -210,7 +210,7 @@ func (p *Pipeline) getStats() (*CallStats, error) {
 	}
 
 	stats.OnHold, _ = structure.GetBool("on-hold")
-	p.pipeline.Log(CAT, gst.LevelDebug, fmt.Sprintf("Received call stats update\nstats=%+v", stats))
+	pipeline.Log(CAT, gst.LevelDebug, fmt.Sprintf("Received call stats update\nstats=%+v", stats))
 	p.stats.Store(stats)
 	return stats, nil
 }

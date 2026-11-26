@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-gst/go-gst/gst"
 	"github.com/stretchr/testify/require"
 )
 
@@ -49,4 +50,50 @@ func TestReadStatsDoesNotStackBehindAStuckRead(t *testing.T) {
 	require.Less(t, time.Since(start), 100*time.Millisecond)
 	require.NotNil(t, stats)
 	require.Equal(t, int64(7), stats.TotalRxBytes)
+}
+
+func TestReadStatsWithoutSipBin(t *testing.T) {
+	p := &Pipeline{}
+	p.stats.Store(&CallStats{TotalRxBytes: 3})
+
+	stats, err := p.readStats()
+	require.ErrorIs(t, err, ErrNoStatsSource)
+	require.Equal(t, int64(3), stats.TotalRxBytes)
+	require.False(t, p.statsBusy.Load())
+}
+
+// TestStatsReadFinishingAfterCloseKeepsItsPipeline holds the "stats" emission
+// of a SIP bin past the stats timeout, clears the pipeline and the SIP IO as
+// Close does, then lets the emission return.
+func TestStatsReadFinishingAfterCloseKeepsItsPipeline(t *testing.T) {
+	pl, err := gst.NewPipeline("stats-after-close")
+	require.NoError(t, err)
+	sb, err := gst.NewElement("sipbin")
+	require.NoError(t, err)
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	_, err = sb.Connect("stats", func(*gst.Element) *gst.Structure {
+		close(entered)
+		<-release
+		return gst.NewStructure("call-stats")
+	})
+	require.NoError(t, err)
+
+	p := &Pipeline{pipeline: pl, SipIo: &SipIo{SipBin: sb}}
+
+	prev := statsTimeout
+	statsTimeout = 20 * time.Millisecond
+	defer func() { statsTimeout = prev }()
+
+	_, err = p.readStats()
+	require.ErrorIs(t, err, ErrCallTimeout)
+	<-entered
+
+	p.SipIo = nil
+	p.pipeline = nil
+	close(release)
+
+	require.Eventually(t, func() bool { return !p.statsBusy.Load() }, 2*time.Second, 10*time.Millisecond)
+	require.NotNil(t, p.stats.Load())
 }

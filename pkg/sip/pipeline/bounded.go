@@ -19,12 +19,14 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/go-gst/go-gst/gst"
 	"github.com/livekit/sip/pkg/sip/pipeline/metrics"
 )
 
 var (
-	ErrCallTimeout = errors.New("pipeline call timed out")
-	ErrStatsBusy   = errors.New("previous stats read still running")
+	ErrCallTimeout   = errors.New("pipeline call timed out")
+	ErrStatsBusy     = errors.New("previous stats read still running")
+	ErrNoStatsSource = errors.New("no pipeline or SIP bin to read stats from")
 )
 
 var statsTimeout = 2 * time.Second
@@ -51,13 +53,35 @@ type statsResult struct {
 	err   error
 }
 
+// statsEmitter is the element whose "stats" action signal returns the call
+// statistics.
+type statsEmitter interface {
+	Emit(signal string, args ...interface{}) (interface{}, error)
+}
+
 func (p *Pipeline) readStats() (*CallStats, error) {
+	var bin statsEmitter
+	if sio := p.SipIo; sio != nil {
+		if sb := sio.SipBin; sb != nil {
+			bin = sb
+		}
+	}
+	return p.readStatsFrom(p.pipeline, bin)
+}
+
+// readStatsFrom reads the stats of bin in a bounded goroutine that uses only
+// pipeline and bin, not the fields of p that Close resets.
+func (p *Pipeline) readStatsFrom(pipeline *gst.Pipeline, bin statsEmitter) (*CallStats, error) {
 	if !p.statsBusy.CompareAndSwap(false, true) {
 		return p.stats.Load(), ErrStatsBusy
 	}
+	if pipeline == nil || bin == nil {
+		p.statsBusy.Store(false)
+		return p.stats.Load(), ErrNoStatsSource
+	}
 	res, err := Bounded("stats", statsTimeout, func() statsResult {
 		defer p.statsBusy.Store(false)
-		stats, err := p.getStats()
+		stats, err := p.getStats(pipeline, bin)
 		return statsResult{stats: stats, err: err}
 	})
 	if err != nil {
