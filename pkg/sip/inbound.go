@@ -1682,6 +1682,10 @@ func (c *inboundCall) joinRoom(ctx context.Context, rconf RoomConfig, status Cal
 	)
 	c.log().Infow("Joining room")
 	if err := c.createLiveKitParticipant(ctx, rconf, status); err != nil {
+		if ctx.Err() != nil {
+			c.closeWithHangup(ctx)
+			return psrpc.NewErrorf(psrpc.Canceled, "caller hung up while joining the room")
+		}
 		c.log().Errorw("Cannot create LiveKit participant", err)
 		c.close(ctx, callDropped, stats.ServerError("participant-failed"))
 		return errors.Wrap(err, "cannot create LiveKit participant")

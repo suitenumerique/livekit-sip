@@ -2,7 +2,6 @@ package livekitbin
 
 import (
 	"fmt"
-	"runtime"
 	"sort"
 	"time"
 
@@ -94,7 +93,10 @@ func (e *LivekitBin) OnConnectSignal(instance *gst.Element) {
 	}
 }
 
+var roomConnectTimeout = 20 * time.Second
+
 func roomWaitConnected(room *lksdk.Room) error {
+	deadline := time.Now().Add(roomConnectTimeout)
 	for {
 		state := room.ConnectionState()
 		if state == lksdk.ConnectionStateConnected {
@@ -103,7 +105,10 @@ func roomWaitConnected(room *lksdk.Room) error {
 		if state == lksdk.ConnectionStateDisconnected {
 			return fmt.Errorf("disconnected while joining room")
 		}
-		runtime.Gosched()
+		if time.Now().After(deadline) {
+			return fmt.Errorf("room not connected after %s: %v", roomConnectTimeout, state)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	for _, pc := range []*webrtc.PeerConnection{
 		room.LocalParticipant.GetPublisherPeerConnection(),
@@ -113,7 +118,10 @@ func roomWaitConnected(room *lksdk.Room) error {
 			webrtc.PeerConnectionStateNew,
 			webrtc.PeerConnectionStateConnecting,
 		}, pc.ConnectionState()) {
-			runtime.Gosched()
+			if time.Now().After(deadline) {
+				return fmt.Errorf("peer connection still %s after %s", pc.ConnectionState().String(), roomConnectTimeout)
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 		if state := pc.ConnectionState(); state != webrtc.PeerConnectionStateConnected {
 			return fmt.Errorf("peer connection not connected after joining room: %s", state.String())

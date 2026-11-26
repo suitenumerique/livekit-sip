@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/go-gst/go-gst/gst"
 	"golang.org/x/sys/unix"
 )
 
 var ErrPipelineClosed = errors.New("pipeline closed")
+
+var roomJoinTimeout = 30 * time.Second
 
 // sipBin returns the SIP bin of a pipeline that has not started closing.
 func (p *Pipeline) sipBin() (*gst.Element, error) {
@@ -120,6 +123,8 @@ func (p *Pipeline) ConnectRoom(wsUrl, token string, attributes map[string]string
 			success <- true
 		case <-p.WebrtcIo.Closed():
 			success <- false
+		case <-p.ctx.Done():
+			success <- false
 		}
 	}()
 
@@ -127,9 +132,15 @@ func (p *Pipeline) ConnectRoom(wsUrl, token string, attributes map[string]string
 		return fmt.Errorf("failed to emit connect signal: %v", err)
 	}
 
-	ok := <-success
-	if !ok {
-		return fmt.Errorf("failed to join room")
+	timer := time.NewTimer(roomJoinTimeout)
+	defer timer.Stop()
+	select {
+	case ok := <-success:
+		if !ok {
+			return fmt.Errorf("failed to join room")
+		}
+	case <-timer.C:
+		return fmt.Errorf("timed out joining room after %s", roomJoinTimeout)
 	}
 
 	if err := p.WebrtcIo.LivekitBin.SetProperty("participant-attributes", attr); err != nil {
