@@ -96,7 +96,7 @@ func (e *Vp8Video) Constructed(instance *glib.Object) {
 	}
 
 	e.Vp8Dec, err = gst.NewElementWithProperties("vp8dec", map[string]interface{}{
-		"threads": uint(2),
+		"threads": uint(1),
 	})
 	if err != nil {
 		self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to create vp8dec element\nerr=%v", err))

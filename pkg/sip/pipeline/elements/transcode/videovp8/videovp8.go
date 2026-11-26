@@ -158,7 +158,7 @@ func (e *VideoVp8) Constructed(instance *glib.Object) {
 		"target-bitrate":              targetBitrate,
 		"keyframe-max-dist":           int(4 * e.videoFramerate),
 		"lag-in-frames":               int(0),
-		"threads":                     int(4),
+		"threads":                     int(1),
 		"token-partitions":            int(2),
 		"buffer-initial-size":         int(200),
 		"buffer-optimal-size":         int(300),
