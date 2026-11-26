@@ -102,6 +102,17 @@ func (c *rxCounter) snapshot(now time.Time) RxDiag {
 	return d
 }
 
+func rtpSeqSSRC(buf *gst.Buffer) (uint16, uint32, bool) {
+	if buf == nil || buf.GetSize() < 12 {
+		return 0, 0, false
+	}
+	hdr := buf.Extract(0, 12)
+	if len(hdr) < 12 || hdr[0]>>6 != 2 {
+		return 0, 0, false
+	}
+	return binary.BigEndian.Uint16(hdr[2:4]), binary.BigEndian.Uint32(hdr[8:12]), true
+}
+
 func rtpPayloadTypeSSRC(buf *gst.Buffer) (uint8, uint32, bool) {
 	if buf == nil || buf.GetSize() < 12 {
 		return 0, 0, false

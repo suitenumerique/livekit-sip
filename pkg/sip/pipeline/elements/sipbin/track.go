@@ -276,6 +276,9 @@ func (t *SipTrack) Init(e *SipBin, self *gst.Bin, media *gstsdp.Media, session *
 		return fmt.Errorf("failed to link RTP source to RTP sink: %v", ret)
 	}
 	t.watchRx(sendRtpSink)
+	if err := requireProbationAtSeqZero(sendRtpSink, e.RtpBin, uint(t.Kind)); err != nil {
+		self.Log(CAT, gst.LevelWarning, fmt.Sprintf("Failed to set the probation of new RTP sources\nkind=%d\nerr=%v", t.Kind, err))
+	}
 
 	sendRtcpSink := e.RtpBin.GetRequestPad(fmt.Sprintf("recv_rtcp_sink_%d", t.Kind))
 	if sendRtcpSink == nil {
@@ -1006,6 +1009,40 @@ func favorNewSourceAddress(rtpBin *gst.Element, session uint) error {
 		return fmt.Errorf("invalid internal session %d", session)
 	}
 	return rtpSession.SetProperty("favor-new", true)
+}
+
+func requireProbationAtSeqZero(pad *gst.Pad, rtpBin *gst.Element, session uint) error {
+	val, err := rtpBin.Emit("get-internal-session", session)
+	if err != nil {
+		return fmt.Errorf("failed to get internal session %d: %w", session, err)
+	}
+	rtpSession, ok := val.(*glib.Object)
+	if !ok || rtpSession == nil {
+		return fmt.Errorf("invalid internal session %d", session)
+	}
+	seen := false
+	var lastSSRC uint32
+	pad.AddProbe(gst.PadProbeTypeBuffer, func(_ *gst.Pad, info *gst.PadProbeInfo) gst.PadProbeReturn {
+		seq, ssrc, ok := rtpSeqSSRC(info.GetBuffer())
+		if !ok || (seen && ssrc == lastSSRC) {
+			return gst.PadProbeOK
+		}
+		seen, lastSSRC = true, ssrc
+		if seq != 0 {
+			return gst.PadProbeOK
+		}
+		v, err := rtpSession.Emit("get-source-by-ssrc", uint(ssrc))
+		if err != nil {
+			return gst.PadProbeOK
+		}
+		if src, ok := v.(*glib.Object); ok && src != nil {
+			if probation, err := src.GetProperty("probation"); err == nil && probation == uint(0) {
+				_ = src.SetProperty("probation", uint(1))
+			}
+		}
+		return gst.PadProbeOK
+	})
+	return nil
 }
 
 func (e *SipBin) clearTrack(self *gst.Bin, kind livekit.TrackSource) {
