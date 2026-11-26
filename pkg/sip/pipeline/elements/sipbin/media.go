@@ -485,6 +485,7 @@ func (e *SipBin) selectCapsForMedia(self *gst.Bin, media *gstsdp.Media, kind liv
 		mediaCaps = append(mediaCaps, caps)
 	}
 
+	mediaCaps = dropH264Mode0(mediaCaps)
 	if len(mediaCaps) == 0 {
 		return nil, fmt.Errorf("no caps found for media %s", media.GetMedia())
 	}
@@ -509,6 +510,40 @@ func (e *SipBin) selectCapsForMedia(self *gst.Bin, media *gstsdp.Media, kind liv
 		return nil, fmt.Errorf("no compatible caps found for media %s: %s", media.GetMedia(), media.AsText())
 	}
 	return res, nil
+}
+
+func h264PacketizationMode(caps *gst.Caps) (string, bool) {
+	st := caps.GetStructureAt(0)
+	name, err := st.GetString("encoding-name")
+	if err != nil || !strings.EqualFold(name, "H264") {
+		return "", false
+	}
+	mode, err := st.GetString("packetization-mode")
+	if err != nil || mode == "" {
+		mode = "0"
+	}
+	return mode, true
+}
+
+func dropH264Mode0(mediaCaps []*gst.Caps) []*gst.Caps {
+	hasMode1 := false
+	for _, caps := range mediaCaps {
+		if mode, ok := h264PacketizationMode(caps); ok && mode == "1" {
+			hasMode1 = true
+			break
+		}
+	}
+	if !hasMode1 {
+		return mediaCaps
+	}
+	out := make([]*gst.Caps, 0, len(mediaCaps))
+	for _, caps := range mediaCaps {
+		if mode, ok := h264PacketizationMode(caps); ok && mode != "1" {
+			continue
+		}
+		out = append(out, caps)
+	}
+	return out
 }
 
 func (e *SipBin) makeTrackMedia(self *gst.Bin, track *SipTrack, caps *gst.Caps) (*gstsdp.Media, error) {
