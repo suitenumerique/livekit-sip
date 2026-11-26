@@ -57,6 +57,15 @@ var properties = []*glib.ParamSpec{
 
 const UsageScreenshare = "screenshare"
 
+const (
+	// paceFactor sets the pacing rate of the RTP output as a multiple of the
+	// encoder bitrate.
+	paceFactor            = 5
+	cameraPaceSpread      = 100 * time.Millisecond
+	screensharePaceSpread = 200 * time.Millisecond
+	pacerQueueBytes       = 4 << 20
+)
+
 type VideoH264 struct {
 	videoWidth     uint
 	videoHeight    uint
@@ -68,6 +77,8 @@ type VideoH264 struct {
 	ScaleFilter    *gst.Element
 	X264Enc        *gst.Element
 	H264RtpPayBin  *gst.Element
+	PacerQueue     *gst.Element
+	Pacer          *gst.Element
 	RtpCodecFilter *gst.Element
 
 	bitrateMu         sync.Mutex
@@ -236,6 +247,27 @@ func (e *VideoH264) Constructed(instance *glib.Object) {
 		self.Error("Failed to connect max-resolution signal", err)
 	}
 
+	e.PacerQueue, err = gst.NewElementWithProperties("queue", map[string]interface{}{
+		"max-size-buffers": uint(0),
+		"max-size-bytes":   uint(pacerQueueBytes),
+		"max-size-time":    uint64(0),
+	})
+	if err != nil {
+		self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to create pacer queue element\nerr=%v", err))
+		self.Error("Failed to create pacer queue element", err)
+		return
+	}
+
+	e.Pacer, err = gst.NewElementWithProperties("rtppacer", map[string]interface{}{
+		"bitrate":    defaultBitrate * paceFactor,
+		"max-spread": uint(e.paceSpread().Milliseconds()),
+	})
+	if err != nil {
+		self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to create rtppacer element\nerr=%v", err))
+		self.Error("Failed to create rtppacer element", err)
+		return
+	}
+
 	e.RtpCodecFilter, err = gst.NewElementWithProperties("rtpcapscodecfilter", map[string]interface{}{
 		"caps": gst.NewCapsFromString("application/x-rtp, media=(string)video, encoding-name=(string)H264"),
 	})
@@ -280,6 +312,7 @@ func (e *VideoH264) Constructed(instance *glib.Object) {
 				self.Error("Failed to set x264enc bitrate", err)
 			} else {
 				self.Log(CAT, gst.LevelInfo, fmt.Sprintf("Updated x264enc bitrate\nbitrate=%d\nsdp_kbps=%d", target, bitrate))
+				e.setPacingRate(self, target)
 			}
 		}
 		e.requestEncoderKeyframe(self)
@@ -297,6 +330,8 @@ func (e *VideoH264) Constructed(instance *glib.Object) {
 		e.ScaleFilter,
 		e.X264Enc,
 		e.H264RtpPayBin,
+		e.PacerQueue,
+		e.Pacer,
 		e.RtpCodecFilter,
 	); err != nil {
 		self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to add elements to bin\nerr=%v", err))
@@ -310,6 +345,8 @@ func (e *VideoH264) Constructed(instance *glib.Object) {
 		e.ScaleFilter,
 		e.X264Enc,
 		e.H264RtpPayBin,
+		e.PacerQueue,
+		e.Pacer,
 		e.RtpCodecFilter,
 	); err != nil {
 		self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to link elements\nerr=%v", err))
@@ -498,7 +535,26 @@ func (e *VideoH264) Finalize(instance *glib.Object) {
 	e.ScaleFilter = nil
 	e.X264Enc = nil
 	e.H264RtpPayBin = nil
+	e.PacerQueue = nil
+	e.Pacer = nil
 	e.RtpCodecFilter = nil
+}
+
+func (e *VideoH264) paceSpread() time.Duration {
+	if e.usage == UsageScreenshare {
+		return screensharePaceSpread
+	}
+	return cameraPaceSpread
+}
+
+// setPacingRate paces the RTP output at paceFactor times the encoder bitrate.
+func (e *VideoH264) setPacingRate(self *gst.Bin, kbps uint) {
+	if e.Pacer == nil {
+		return
+	}
+	if err := e.Pacer.SetProperty("bitrate", kbps*paceFactor); err != nil {
+		self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to set pacing rate\nerr=%v", err))
+	}
 }
 
 func (e *VideoH264) onLinkFeedback(self *gst.Bin, st *gst.Structure) {
@@ -581,6 +637,7 @@ func (e *VideoH264) onLinkFeedback(self *gst.Bin, st *gst.Structure) {
 		self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to set adaptive x264enc bitrate\nerr=%v", err))
 		return
 	}
+	e.setPacingRate(self, target)
 	self.Log(CAT, gst.LevelInfo, fmt.Sprintf("Updated x264enc bitrate (adaptive)\nbitrate=%d\nceiling=%d\ntmmbr_kbps=%d\nbudget_kbps=%d\nfraction_lost=%d\nrtt_ms=%d\nbudget_restored=%t", target, ceiling, tmmbr, budget, loss, rtt, budgetRestored))
 	if budgetRestored {
 		e.requestEncoderKeyframe(self)
