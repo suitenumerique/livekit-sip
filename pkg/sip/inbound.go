@@ -43,6 +43,7 @@ import (
 	"github.com/livekit/sipgo/transport"
 
 	"github.com/livekit/sip/pkg/config"
+	"github.com/livekit/sip/pkg/sip/pipeline"
 	"github.com/livekit/sip/pkg/stats"
 )
 
@@ -1719,7 +1720,7 @@ func (c *inboundCall) playAudio(ctx context.Context, fd int) {
 		return
 	}
 	if err := c.medias.PlayAudio(ctx, fd); err != nil {
-		if errors.Is(err, context.Canceled) {
+		if errors.Is(err, context.Canceled) || errors.Is(err, pipeline.ErrPipelineClosed) {
 			c.log().Infow("Cannot play audio", "error", err)
 			return
 		}

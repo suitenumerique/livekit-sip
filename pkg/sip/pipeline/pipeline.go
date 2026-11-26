@@ -235,6 +235,12 @@ func (p *Pipeline) Close() error {
 
 	p.cancel()
 
+	// Chain elements read once for the teardown goroutine.
+	sipBin := p.SipIo.SipBin
+	livekitBin := p.WebrtcIo.LivekitBin
+	sipController := p.IOManager.SipController
+	livekitController := p.IOManager.LivekitController
+
 	done := make(chan struct{})
 	var err error
 	var step atomic.Value
@@ -242,40 +248,40 @@ func (p *Pipeline) Close() error {
 	go func() {
 		defer close(done)
 
-		p.SipIo.SipBin.SetLockedState(true)
-		p.WebrtcIo.LivekitBin.SetLockedState(true)
-		p.IOManager.SipController.SetLockedState(true)
-		p.IOManager.LivekitController.SetLockedState(true)
+		sipBin.SetLockedState(true)
+		livekitBin.SetLockedState(true)
+		sipController.SetLockedState(true)
+		livekitController.SetLockedState(true)
 
 		pipeline.Log(CAT, gst.LevelDebug, "Pipline SetState NULL")
-		err = errors.Join(err, p.Pipeline().SetState(gst.StateNull))
+		err = errors.Join(err, pipeline.SetState(gst.StateNull))
 		pipeline.Log(CAT, gst.LevelDebug, "Pipline SetState NULL complete")
 
 		step.Store("sipbin")
 		pipeline.Log(CAT, gst.LevelDebug, "SipBin SetState NULL")
-		err = errors.Join(err, p.SipIo.SipBin.SetState(gst.StateNull))
+		err = errors.Join(err, sipBin.SetState(gst.StateNull))
 		pipeline.Log(CAT, gst.LevelDebug, "SipBin SetState NULL complete")
 
 		step.Store("livekit-controller")
 		pipeline.Log(CAT, gst.LevelDebug, "LivekitController SetState NULL")
-		err = errors.Join(err, p.IOManager.LivekitController.SetState(gst.StateNull))
+		err = errors.Join(err, livekitController.SetState(gst.StateNull))
 		pipeline.Log(CAT, gst.LevelDebug, "LivekitController SetState NULL complete")
 
 		step.Store("livekitbin")
 		pipeline.Log(CAT, gst.LevelDebug, "LivekitBin SetState NULL")
-		err = errors.Join(err, p.WebrtcIo.LivekitBin.SetState(gst.StateNull))
+		err = errors.Join(err, livekitBin.SetState(gst.StateNull))
 		pipeline.Log(CAT, gst.LevelDebug, "LivekitBin SetState NULL complete")
 
 		step.Store("sip-controller")
 		pipeline.Log(CAT, gst.LevelDebug, "SipController SetState NULL")
-		err = errors.Join(err, p.IOManager.SipController.SetState(gst.StateNull))
+		err = errors.Join(err, sipController.SetState(gst.StateNull))
 		pipeline.Log(CAT, gst.LevelDebug, "SipController SetState NULL complete")
 
 		step.Store("unlock")
-		p.SipIo.SipBin.SetLockedState(false)
-		p.WebrtcIo.LivekitBin.SetLockedState(false)
-		p.IOManager.SipController.SetLockedState(false)
-		p.IOManager.LivekitController.SetLockedState(false)
+		sipBin.SetLockedState(false)
+		livekitBin.SetLockedState(false)
+		sipController.SetLockedState(false)
+		livekitController.SetLockedState(false)
 
 		pipeline.Log(CAT, gst.LevelDebug, fmt.Sprintf("Pipeline set to null state complete\npid=%d\nerr=%v", pid, err))
 	}()
@@ -304,7 +310,7 @@ func (p *Pipeline) Close() error {
 	if !closed {
 		pipeline.Log(CAT, gst.LevelWarning, "Timeout waiting for pipeline to set to null state after flush start, sending flush stop event")
 		go func() {
-			p.Pipeline().SendEvent(gst.NewFlushStopEvent(true))
+			pipeline.SendEvent(gst.NewFlushStopEvent(true))
 		}()
 		select {
 		case <-done:
@@ -315,8 +321,8 @@ func (p *Pipeline) Close() error {
 	if !closed {
 		pipeline.Log(CAT, gst.LevelWarning, "Timeout waiting for pipeline to set to null state after flush stop, trying to break clock")
 		go func() {
-			p.Pipeline().SetBaseTime(0)
-			p.Pipeline().SetStartTime(gst.ClockTimeNone)
+			pipeline.SetBaseTime(0)
+			pipeline.SetStartTime(gst.ClockTimeNone)
 		}()
 		select {
 		case <-done:

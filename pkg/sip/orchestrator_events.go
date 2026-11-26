@@ -69,10 +69,10 @@ func (o *MediaOrchestrator) Subscribed() <-chan struct{} {
 
 func (o *MediaOrchestrator) Attributes() map[string]string {
 	attr := make(map[string]string)
-	if o.pipeline.WebrtcIo == nil || o.pipeline.WebrtcIo.LivekitBin == nil {
+	lkBin := o.livekitBin()
+	if lkBin == nil {
 		return attr
 	}
-	lkBin := o.pipeline.WebrtcIo.LivekitBin
 	type property struct {
 		value any
 		err   error
@@ -114,10 +114,10 @@ func (o *MediaOrchestrator) SetAttributes(attributes map[string]string) error {
 		}
 	}
 
-	if o.pipeline.WebrtcIo == nil || o.pipeline.WebrtcIo.LivekitBin == nil {
+	lkBin := o.livekitBin()
+	if lkBin == nil {
 		return fmt.Errorf("livekit bin is not initialized")
 	}
-	lkBin := o.pipeline.WebrtcIo.LivekitBin
 	setErr, err := pipeline.Bounded("set-attributes", attributesTimeout, func() error {
 		return lkBin.SetProperty("participant-attributes", attr)
 	})
@@ -128,10 +128,14 @@ func (o *MediaOrchestrator) SetAttributes(attributes map[string]string) error {
 }
 
 func (o *MediaOrchestrator) livekitBin() *gst.Element {
-	if o.pipeline == nil || o.pipeline.WebrtcIo == nil {
+	if o.pipeline == nil {
 		return nil
 	}
-	return o.pipeline.WebrtcIo.LivekitBin
+	wio := o.pipeline.WebrtcIo
+	if wio == nil {
+		return nil
+	}
+	return wio.LivekitBin
 }
 
 func (o *MediaOrchestrator) SID() string {

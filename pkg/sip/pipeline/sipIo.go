@@ -315,8 +315,8 @@ func (sio *SipIo) binPadRemoved(_ *gst.Element, pad *gst.Pad) {
 	}
 
 	var controller *gst.Element
-	if sio.pipeline.IOManager != nil {
-		controller = sio.pipeline.IOManager.SipController
+	if iom := sio.pipeline.IOManager; iom != nil {
+		controller = iom.SipController
 	}
 	pipeline := sio.pipeline.Pipeline()
 	sio.hopReleases.add(hopKey, func() {

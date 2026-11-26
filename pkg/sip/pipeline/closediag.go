@@ -68,9 +68,10 @@ func (p *Pipeline) captureElements() []*gst.Element {
 	if p.IOManager != nil {
 		elems = append(elems, p.IOManager.SipController, p.IOManager.LivekitController)
 	}
+	pipeline := p.pipeline
 	recursive := make(chan []*gst.Element, 1)
 	go func() {
-		all, _ := p.pipeline.GetElementsRecursive()
+		all, _ := pipeline.GetElementsRecursive()
 		recursive <- all
 	}()
 	select {

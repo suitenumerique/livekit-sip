@@ -18,10 +18,18 @@ var roomJoinTimeout = 30 * time.Second
 
 // sipBin returns the SIP bin of a pipeline that has not started closing.
 func (p *Pipeline) sipBin() (*gst.Element, error) {
-	if p == nil || p.Closed() || p.SipIo == nil || p.SipIo.SipBin == nil {
+	if p == nil || p.Closed() {
 		return nil, ErrPipelineClosed
 	}
-	return p.SipIo.SipBin, nil
+	sio := p.SipIo
+	if sio == nil {
+		return nil, ErrPipelineClosed
+	}
+	sipBin := sio.SipBin
+	if sipBin == nil {
+		return nil, ErrPipelineClosed
+	}
+	return sipBin, nil
 }
 
 func (p *Pipeline) EmitOfferSDP(offer string) (string, error) {
@@ -96,39 +104,49 @@ func (p *Pipeline) SendOfferCh() <-chan string {
 }
 
 func (p *Pipeline) ConnectRoom(wsUrl, token string, attributes map[string]string) error {
+	pipeline := p.pipeline
+	wio := p.WebrtcIo
+	if pipeline == nil || p.Closed() || wio == nil {
+		return ErrPipelineClosed
+	}
+	lkBin := wio.LivekitBin
+	if lkBin == nil {
+		return ErrPipelineClosed
+	}
+
 	attr := gst.NewStructure("participant-attributes")
 
 	for k, v := range attributes {
 		if err := attr.SetValue(k, v); err != nil {
-			p.pipeline.Log(CAT, gst.LevelWarning, fmt.Sprintf("failed to set participant attribute\nkey=%s\nvalue=%s\nerr=%v", k, v, err))
+			pipeline.Log(CAT, gst.LevelWarning, fmt.Sprintf("failed to set participant attribute\nkey=%s\nvalue=%s\nerr=%v", k, v, err))
 		}
 	}
 
-	if err := p.WebrtcIo.LivekitBin.SetProperty("participant-attributes", attr); err != nil {
+	if err := lkBin.SetProperty("participant-attributes", attr); err != nil {
 		return fmt.Errorf("failed to set participant attributes: %w", err)
 	}
 
-	p.pipeline.Log(CAT, gst.LevelInfo, fmt.Sprintf("Setting room options\nwsUrl=%s", wsUrl))
-	if err := p.WebrtcIo.LivekitBin.SetProperty("ws-url", wsUrl); err != nil {
+	pipeline.Log(CAT, gst.LevelInfo, fmt.Sprintf("Setting room options\nwsUrl=%s", wsUrl))
+	if err := lkBin.SetProperty("ws-url", wsUrl); err != nil {
 		return fmt.Errorf("failed to set ws-url property: %w", err)
 	}
-	if err := p.WebrtcIo.LivekitBin.SetProperty("token", token); err != nil {
+	if err := lkBin.SetProperty("token", token); err != nil {
 		return fmt.Errorf("failed to set token property: %w", err)
 	}
 
 	success := make(chan bool, 1)
 	go func() {
 		select {
-		case <-p.WebrtcIo.Connected():
+		case <-wio.Connected():
 			success <- true
-		case <-p.WebrtcIo.Closed():
+		case <-wio.Closed():
 			success <- false
 		case <-p.ctx.Done():
 			success <- false
 		}
 	}()
 
-	if _, err := p.WebrtcIo.LivekitBin.Emit("connect"); err != nil {
+	if _, err := lkBin.Emit("connect"); err != nil {
 		return fmt.Errorf("failed to emit connect signal: %v", err)
 	}
 
@@ -143,11 +161,11 @@ func (p *Pipeline) ConnectRoom(wsUrl, token string, attributes map[string]string
 		return fmt.Errorf("timed out joining room after %s", roomJoinTimeout)
 	}
 
-	if err := p.WebrtcIo.LivekitBin.SetProperty("participant-attributes", attr); err != nil {
+	if err := lkBin.SetProperty("participant-attributes", attr); err != nil {
 		return fmt.Errorf("failed to set participant attributes: %w", err)
 	}
 
-	p.pipeline.Log(CAT, gst.LevelInfo, fmt.Sprintf("Joined room successfully\nwsUrl=%s", wsUrl))
+	pipeline.Log(CAT, gst.LevelInfo, fmt.Sprintf("Joined room successfully\nwsUrl=%s", wsUrl))
 
 	return nil
 }
@@ -158,6 +176,14 @@ func (p *Pipeline) PlayAudio(ctx context.Context, fd int) error {
 	pipeline := p.pipeline
 	if pipeline == nil {
 		return fmt.Errorf("pipeline is not initialized")
+	}
+	iom := p.IOManager
+	if p.Closed() || iom == nil {
+		return ErrPipelineClosed
+	}
+	controller := iom.LivekitController
+	if controller == nil {
+		return ErrPipelineClosed
 	}
 	srcFd, err := unix.Open(
 		fmt.Sprintf("/proc/self/fd/%d", fd),
@@ -189,7 +215,7 @@ func (p *Pipeline) PlayAudio(ctx context.Context, fd int) error {
 	var PlayErr error
 	done := make(chan struct{})
 	go func() {
-		played, err := p.IOManager.LivekitController.Emit("play-audio-fd", pipeR)
+		played, err := controller.Emit("play-audio-fd", pipeR)
 		if err != nil {
 			PlayErr = fmt.Errorf("failed to emit play-audio-fd: %w", err)
 		} else if ok, isBool := played.(bool); isBool && !ok {
