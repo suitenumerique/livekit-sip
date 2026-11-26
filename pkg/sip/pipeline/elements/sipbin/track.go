@@ -304,6 +304,7 @@ func (t *SipTrack) Init(e *SipBin, self *gst.Bin, media *gstsdp.Media, session *
 	if ret := sendRtcpSrc.Link(t.RtcpSink.GetStaticPad("sink")); ret != gst.PadLinkOK {
 		return fmt.Errorf("failed to link RTCP source to RTCP sink: %v", ret)
 	}
+	t.clampRtcpLoss()
 
 	// Unlock the udpsrcs and udpsinks locked in NewTrack so SyncStateWithParent
 	// below brings them up to the pipeline's state.
