@@ -5,6 +5,7 @@ import (
 
 	"github.com/go-gst/go-glib/glib"
 	"github.com/go-gst/go-gst/gst"
+	"github.com/go-gst/go-gst/gst/rtp"
 	"github.com/livekit/sip/pkg/sip/pipeline/elements/transcode/keyframe"
 )
 
@@ -96,6 +97,7 @@ func (e *H264Video) Constructed(instance *glib.Object) {
 		self.Error("Failed to create rtph264depay element", err)
 		return
 	}
+	rtp.ToBaseDepayload(e.H264Depay).SetAggregateHdrextEnabled(false)
 
 	e.H264Parse, err = gst.NewElementWithProperties("h264parse", map[string]interface{}{
 		"config-interval": int(1),

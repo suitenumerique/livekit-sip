@@ -155,7 +155,7 @@ require (
 	google.golang.org/grpc v1.80.0
 )
 
-replace github.com/go-gst/go-gst => github.com/vopenia-io/go-gst v0.0.0-20260618125001-7c94d3bb0444
+replace github.com/go-gst/go-gst => github.com/vopenia-io/go-gst v0.0.0-20261126043916-912be98a421c
 
 replace github.com/go-gst/go-glib => github.com/vopenia-io/go-glib v0.0.0-20260924140557-a890f112bc51
 
