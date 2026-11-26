@@ -44,6 +44,7 @@ type Pipeline struct {
 	cancel    context.CancelFunc
 	sipCallID string
 	closed    core.Fuse
+	closeDone core.Fuse
 	cleanup   func() error
 	bus       *gst.Bus
 	dtmfCh    chan DTMFEvent
@@ -217,10 +218,14 @@ func (p *Pipeline) getStats(pipeline *gst.Pipeline, bin statsEmitter) (*CallStat
 
 var pid = os.Getpid()
 
+const earlyCleanupTimeout = 5 * time.Second
+
 func (p *Pipeline) Close() error {
 	if !p.closed.Break() {
+		<-p.closeDone.Watch()
 		return nil
 	}
+	defer p.closeDone.Break()
 	pipeline := p.pipeline
 	pipeline.Log(CAT, gst.LevelDebug, "Closing pipeline")
 
@@ -325,12 +330,20 @@ func (p *Pipeline) Close() error {
 		keep = p.captureElements()
 	}
 
+	var earlyCleanupDone chan struct{}
 	if !closed && p.cleanup != nil {
 		pipeline.Log(CAT, gst.LevelWarning, "Failed to set pipeline to null state after breaking clock, trying early cleanup")
-		if err := p.cleanup(); err != nil {
+		cleanup := p.cleanup
+		p.cleanup = nil // prevent double cleanup
+		earlyCleanupDone = make(chan struct{})
+		if err, timeout := Bounded("early-cleanup", earlyCleanupTimeout, func() error {
+			defer close(earlyCleanupDone)
+			return cleanup()
+		}); timeout != nil {
+			pipeline.Log(CAT, gst.LevelError, "Timeout running the early cleanup of a stuck pipeline")
+		} else if err != nil {
 			pipeline.Log(CAT, gst.LevelError, fmt.Sprintf("Failed timeout cleanup before setting pipeline to null state\nerr=%v", err))
 		}
-		p.cleanup = nil // prevent double cleanup
 		select {
 		case <-done:
 			closed = true
@@ -365,6 +378,14 @@ func (p *Pipeline) Close() error {
 	time.Sleep(100 * time.Millisecond) // give some time to settle
 	pipeline.Log(CAT, gst.LevelInfo, "Pipeline closed")
 
+	if earlyCleanupDone != nil {
+		select {
+		case <-earlyCleanupDone:
+		default:
+			pipeline.Log(CAT, gst.LevelWarning, "Early cleanup still running, keeping the pipeline reference")
+			return nil
+		}
+	}
 	p.pipeline = nil
 
 	return nil
@@ -480,6 +501,7 @@ func New(ctx context.Context, log logger.Logger, sipOpt SipOpt, sipCallID string
 
 func (p *Pipeline) abortNew() {
 	p.closed.Break()
+	defer p.closeDone.Break()
 	p.cancel()
 	if p.debugSrv != nil {
 		p.debugSrv.Stop(context.Background())

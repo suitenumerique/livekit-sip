@@ -49,19 +49,21 @@ func (p *Pipeline) captureElements() []*gst.Element {
 	var elems []*gst.Element
 	if p.SipIo != nil {
 		elems = append(elems, p.SipIo.SipBin)
-		p.SipIo.hopMu.Lock()
-		for _, h := range p.SipIo.hops {
-			elems = append(elems, h.src, h.sink)
+		if lockWithin(&p.SipIo.hopMu, stuckReportTimeout) {
+			for _, h := range p.SipIo.hops {
+				elems = append(elems, h.src, h.sink)
+			}
+			p.SipIo.hopMu.Unlock()
 		}
-		p.SipIo.hopMu.Unlock()
 	}
 	if p.WebrtcIo != nil {
 		elems = append(elems, p.WebrtcIo.LivekitBin)
-		p.WebrtcIo.hopMu.Lock()
-		for _, h := range p.WebrtcIo.hops {
-			elems = append(elems, h.src, h.sink)
+		if lockWithin(&p.WebrtcIo.hopMu, stuckReportTimeout) {
+			for _, h := range p.WebrtcIo.hops {
+				elems = append(elems, h.src, h.sink)
+			}
+			p.WebrtcIo.hopMu.Unlock()
 		}
-		p.WebrtcIo.hopMu.Unlock()
 	}
 	if p.IOManager != nil {
 		elems = append(elems, p.IOManager.SipController, p.IOManager.LivekitController)
@@ -103,6 +105,17 @@ func (p *Pipeline) disconnectRoom() {
 	case <-time.After(stuckReportTimeout):
 		p.pipeline.Log(CAT, gst.LevelError, "Timeout disconnecting the LiveKit room of a pipeline that failed to close")
 	}
+}
+
+func lockWithin(mu *sync.Mutex, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for !mu.TryLock() {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return true
 }
 
 func flushSinkPads(pipeline *gst.Pipeline) int {
