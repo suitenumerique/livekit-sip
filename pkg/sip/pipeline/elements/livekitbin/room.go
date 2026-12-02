@@ -351,6 +351,7 @@ func (e *LivekitBin) OnTrackMuted(publication lksdk.TrackPublication, participan
 		return
 	}
 
+	rtpBin := e.RtpBin
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
@@ -363,9 +364,13 @@ func (e *LivekitBin) OnTrackMuted(publication lksdk.TrackPublication, participan
 			return
 		}
 
-		if _, err := e.RtpBin.Emit("clear-ssrc", uint32(pub.Source()), uint(ssrc)); err != nil {
+		emitted, err := e.clearSSRC(rtpBin, uint(pub.Source()), uint(ssrc))
+		if err != nil {
 			self.Log(CAT, gst.LevelError, fmt.Sprintf("Error emitting clear-ssrc signal\ntrack=%s\nparticipant=%s\nerr=%v", pub.SID(), participant.SID(), err))
 			self.Error(fmt.Sprintf("Error emitting clear-ssrc signal for track %s of participant %s", pub.SID(), participant.SID()), err)
+			return
+		}
+		if !emitted {
 			return
 		}
 

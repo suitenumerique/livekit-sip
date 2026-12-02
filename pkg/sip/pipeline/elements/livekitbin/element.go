@@ -97,9 +97,10 @@ type LivekitBinRtcp struct {
 }
 
 type LivekitBin struct {
-	mu     sync.Mutex
-	self   *glib.WeakRef
-	RtpBin *gst.Element
+	mu         sync.Mutex
+	self       *glib.WeakRef
+	RtpBin     *gst.Element
+	rtpBinGate rtpBinGate
 
 	state
 	config
@@ -299,8 +300,14 @@ func (e *LivekitBin) ChangeState(instance *gst.Element, transition gst.StateChan
 	self.Log(CAT, gst.LevelDebug, fmt.Sprintf("LivekitBin state change\ntransition=%s", transition.String()))
 	defer self.Log(CAT, gst.LevelDebug, fmt.Sprintf("LivekitBin state change completed\ntransition=%s", transition.String()))
 
-	if transition == gst.StateChangeReadyToNull {
+	switch transition {
+	case gst.StateChangePausedToReady:
+		e.rtpBinGate.close()
+	case gst.StateChangeReadyToNull:
 		e.Close()
+		if !e.rtpBinGate.drain(clearSSRCDrainTimeout) {
+			self.Log(CAT, gst.LevelWarning, fmt.Sprintf("clear-ssrc still running before NULL\ntimeout=%v", clearSSRCDrainTimeout))
+		}
 	}
 
 	ret := self.ParentChangeState(transition)

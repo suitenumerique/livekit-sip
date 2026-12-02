@@ -882,7 +882,7 @@ func (e *LivekitBin) UnsubscribeTrack(track *webrtc.TrackRemote, pub *lksdk.Remo
 	e.logJitterbufferStats(self, uint(kind), uint(ssrc), "unsubscribe")
 	e.mu.Unlock()
 
-	if _, err := e.RtpBin.Emit("clear-ssrc", uint(kind), uint(ssrc)); err != nil {
+	if _, err := e.clearSSRC(e.RtpBin, uint(kind), uint(ssrc)); err != nil {
 		self.Log(CAT, gst.LevelError, fmt.Sprintf("Error emitting pad removed signal\ntrack=%s\nerr=%v", track.ID(), err))
 		self.Error(fmt.Sprintf("Error emitting pad removed signal for track ID %s", track.ID()), err)
 	}
