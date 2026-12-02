@@ -265,7 +265,10 @@ func (e *LivekitCompositor) SetProperty(instance *glib.Object, id uint, value *g
 			return
 		}
 		if val {
-			if err := e.initCamera(self); err != nil {
+			e.mu.Lock()
+			err := e.initCamera(self)
+			e.mu.Unlock()
+			if err != nil {
 				self.Log(CAT, gst.LevelError, fmt.Sprintf("Error initializing camera\nerr=%v", err))
 				return
 			}

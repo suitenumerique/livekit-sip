@@ -46,7 +46,11 @@ func (e *LivekitCompositor) initCamera(self *gst.Bin) error {
 		return nil
 	}
 
-	e.LivekitCompositorCamera = &LivekitCompositorCamera{}
+	// Camera with its ticker and a first overlay cache.
+	e.LivekitCompositorCamera = &LivekitCompositorCamera{
+		ticker: time.NewTicker(100 * time.Millisecond),
+	}
+	e.refreshOverlayCache()
 
 	eweak := weak.Make(e)
 	wself := glib.WeakRefInit(self)
@@ -113,17 +117,17 @@ func (e *LivekitCompositor) initCamera(self *gst.Bin) error {
 		return fmt.Errorf("failed to request keepalive sink pad from compositor")
 	}
 
-	if !e.LivekitCompositorCamera.Compositor.SyncStateWithParent() {
-		self.Log(CAT, gst.LevelWarning, "Failed to sync state of compositor with parent")
+	// Downstream elements first.
+	if !e.LivekitCompositorCamera.Filter.SyncStateWithParent() {
+		self.Log(CAT, gst.LevelWarning, "Failed to sync state of filter with parent")
 	}
 	if !e.LivekitCompositorCamera.Overlay.SyncStateWithParent() {
 		self.Log(CAT, gst.LevelWarning, "Failed to sync state of overlay with parent")
 	}
-	if !e.LivekitCompositorCamera.Filter.SyncStateWithParent() {
-		self.Log(CAT, gst.LevelWarning, "Failed to sync state of filter with parent")
+	if !e.LivekitCompositorCamera.Compositor.SyncStateWithParent() {
+		self.Log(CAT, gst.LevelWarning, "Failed to sync state of compositor with parent")
 	}
 
-	e.LivekitCompositorCamera.ticker = time.NewTicker(100 * time.Millisecond)
 	ticker := e.LivekitCompositorCamera.ticker
 	go func() {
 		for {

@@ -2,7 +2,6 @@ package livekitcompositor
 
 import (
 	"embed"
-	"errors"
 	"fmt"
 	"hash/fnv"
 	"math"
@@ -87,11 +86,12 @@ type participantOverlayInfo struct {
 
 // should be called with e.mu held
 func (e *LivekitCompositor) refreshOverlayCache() {
-	if e.LivekitCompositorCamera == nil {
+	c := e.LivekitCompositorCamera
+	if c == nil {
 		return
 	}
-	e.LivekitCompositorCamera.ticker.Stop()
-	defer e.LivekitCompositorCamera.ticker.Reset(100 * time.Millisecond)
+	c.ticker.Stop()
+	defer c.ticker.Reset(100 * time.Millisecond)
 	cache := &overlayCache{
 		infos:            e.collectParticipantOverlayInfo(),
 		vW:               int(e.videoWidth),
@@ -101,7 +101,7 @@ func (e *LivekitCompositor) refreshOverlayCache() {
 		screen:           e.overlayScreen,
 	}
 
-	e.LivekitCompositorCamera.overlayCache.Store(cache)
+	c.overlayCache.Store(cache)
 }
 
 // AvatarColor returns a deterministic #RRGGBB hex color for the given name.
@@ -209,16 +209,14 @@ func (c *LivekitCompositorCamera) releasePango() {
 }
 
 func (e *LivekitCompositor) cameraOverlayDrawCallback(self *gst.Bin, overlay *gst.Element, cr *cairo.Context, timestamp gst.ClockTime) {
-	cache := e.LivekitCompositorCamera.overlayCache.Load()
+	c := e.LivekitCompositorCamera
+	if c == nil {
+		return
+	}
+	cache := c.overlayCache.Load()
 	if cache == nil {
-		e.mu.Lock()
-		e.refreshOverlayCache()
-		cache = e.LivekitCompositorCamera.overlayCache.Load()
-		e.mu.Unlock()
-		if cache == nil {
-			self.Log(CAT, gst.LevelError, "Overlay cache still nil after refresh")
-			self.Error("Internal error: overlay cache not available", errors.New("overlay cache not available"))
-		}
+		self.Log(CAT, gst.LevelWarning, "No overlay cache, camera frame left undrawn")
+		return
 	}
 
 	infos := cache.infos
@@ -231,7 +229,6 @@ func (e *LivekitCompositor) cameraOverlayDrawCallback(self *gst.Bin, overlay *gs
 		return
 	}
 	if nTracks == 0 {
-		c := e.LivekitCompositorCamera
 		if c.screenAlone == nil {
 			c.screenAlone = e.aloneScreen()
 		}
