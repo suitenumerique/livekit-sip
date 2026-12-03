@@ -3,7 +3,6 @@ package h264rtppaybin
 import (
 	"encoding/hex"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 )
@@ -302,13 +301,19 @@ func maxResolutionForLevel(levelIDC uint8, isLevel1b bool, fps int) (maxWidth, m
 		effectiveFS = mbpsFS
 	}
 
-	heightMBs := int(math.Sqrt(float64(effectiveFS) * 9.0 / 16.0))
-	if heightMBs == 0 {
+	k := 0
+	for next := 1; frameSizeInMBs(16*next, 9*next) <= int(effectiveFS); next++ {
+		k = next
+	}
+	if k == 0 {
 		return 0, 0, false
 	}
-	widthMBs := int(effectiveFS) / heightMBs
 
-	return widthMBs * 16, heightMBs * 16, true
+	return 16 * k, (9 * k) &^ 1, true
+}
+
+func frameSizeInMBs(width, height int) int {
+	return ((width + 15) / 16) * ((height + 15) / 16)
 }
 
 var levelThresholds = []struct {

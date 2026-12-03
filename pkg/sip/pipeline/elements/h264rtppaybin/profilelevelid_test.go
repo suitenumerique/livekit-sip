@@ -1,6 +1,7 @@
 package h264rtppaybin
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/go-gst/go-gst/gst"
@@ -157,6 +158,75 @@ func TestMaxResolutionForLevel_Invalid(t *testing.T) {
 	}
 	if _, _, ok := maxResolutionForLevel(parsed.levelIDC, parsed.isLevel1b, 30); ok {
 		t.Errorf("expected !ok for unknown level")
+	}
+}
+
+func TestMaxResolutionForLevel_Exact16x9(t *testing.T) {
+	tests := []struct {
+		levelIDC uint8
+		fps      int
+		wantW    int
+		wantH    int
+	}{
+		{13, 30, 416, 234},
+		{30, 15, 848, 476},
+		{31, 24, 1280, 720},
+		{31, 30, 1280, 720},
+		{32, 30, 1504, 846},
+		{40, 30, 1920, 1080},
+		{40, 60, 1360, 764},
+		{41, 15, 1920, 1080},
+		{41, 24, 1920, 1080},
+		{42, 30, 1984, 1116},
+	}
+	for _, tc := range tests {
+		t.Run(fmt.Sprintf("level%d_%dfps", tc.levelIDC, tc.fps), func(t *testing.T) {
+			w, h, ok := maxResolutionForLevel(tc.levelIDC, false, tc.fps)
+			if !ok {
+				t.Fatalf("level %d: not ok", tc.levelIDC)
+			}
+			if w != tc.wantW || h != tc.wantH {
+				t.Errorf("level %d at %d fps: got %dx%d, want %dx%d", tc.levelIDC, tc.fps, w, h, tc.wantW, tc.wantH)
+			}
+		})
+	}
+}
+
+func TestMaxResolutionForLevel_LargestThatFits(t *testing.T) {
+	for _, l := range h264Levels {
+		for _, fps := range []int{15, 24, 30} {
+			w, h, ok := maxResolutionForLevel(l.levelIDC, l.isLevel1b, fps)
+			if !ok {
+				t.Errorf("level %d (1b=%t) at %d fps: not ok", l.levelIDC, l.isLevel1b, fps)
+				continue
+			}
+			limit := int(min(l.maxFS, l.maxMBPS/uint32(fps)))
+			if w%2 != 0 || h%2 != 0 {
+				t.Errorf("level %d at %d fps: odd size %dx%d", l.levelIDC, fps, w, h)
+			}
+			if got := frameSizeInMBs(w, h); got > limit {
+				t.Errorf("level %d at %d fps: %dx%d uses %d MBs, limit %d", l.levelIDC, fps, w, h, got, limit)
+			}
+			k := w / 16
+			if got := frameSizeInMBs(16*(k+1), 9*(k+1)); got <= limit {
+				t.Errorf("level %d at %d fps: %dx%d is not the largest 16:9 size, %dx%d uses %d MBs, limit %d", l.levelIDC, fps, w, h, 16*(k+1), 9*(k+1), got, limit)
+			}
+		}
+	}
+}
+
+func TestMaxResolutionForLevel_CiscoSlidesOffer(t *testing.T) {
+	parsed, err := parseProfileLevelID("428016")
+	if err != nil {
+		t.Fatalf("failed to parse plid: %v", err)
+	}
+	patched := patchProfileLevelID(parsed, 32400, 490000)
+	if patched.levelIDC != 41 {
+		t.Fatalf("expected level 41 after max-fs 32400 max-mbps 490000, got %d", patched.levelIDC)
+	}
+	w, h, ok := maxResolutionForLevel(patched.levelIDC, patched.isLevel1b, 15)
+	if !ok || w != 1920 || h != 1080 {
+		t.Errorf("got %dx%d ok=%t, want 1920x1080", w, h, ok)
 	}
 }
 
