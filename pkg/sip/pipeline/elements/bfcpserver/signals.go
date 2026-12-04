@@ -26,6 +26,7 @@ func (e *BFCPServer) startScreenshare(self *gst.Element, floorID int) {
 		self.Error(fmt.Sprintf("Floor not found for floorID=%d", floorID), fmt.Errorf("floor not found"))
 		return
 	}
+	e.roomShare.Store(true)
 
 	// The signal is emitted from the compositor's streaming thread; the
 	// release/grant sequence sleeps and must not stall media.
@@ -43,14 +44,18 @@ func (e *BFCPServer) startScreenshare(self *gst.Element, floorID int) {
 
 func (e *BFCPServer) grantFloor(self *gst.Element, floor *bfcp.FloorStateMachine, floorID int) {
 	if floor.IsGranted() {
-		if err := floor.Release(floor.GetOwner()); err != nil {
+		owner := floor.GetOwner()
+		if err := floor.Release(owner); err != nil {
 			self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to release floor\nfloor_id=%d\nerr=%v", floorID, err))
 			self.Error(fmt.Sprintf("Failed to release floor for floorID=%d", floorID), fmt.Errorf("release failed: %v", err))
 			return
 		}
 		e.bfcpServer.BroadcastFloorState(uint16(floorID), VirtualClientID, bfcp.RequestStatusReleased)
 		time.Sleep(150 * time.Millisecond)
-		self.Log(CAT, gst.LevelInfo, fmt.Sprintf("Released existing floor before starting new screenshare\nfloor_id=%d", floorID))
+		self.Log(CAT, gst.LevelInfo, fmt.Sprintf("Released existing floor before starting new screenshare\nfloor_id=%d\nowner=%d", floorID, owner))
+		if owner != VirtualClientID {
+			e.emitFloorReleased(self, floorID, owner)
+		}
 	}
 
 	if status, err := floor.Request(VirtualClientID, uint16(e.requestID.Add(1)), bfcp.PriorityNormal); err != nil || status != bfcp.RequestStatusPending {
@@ -82,6 +87,12 @@ func (e *BFCPServer) stopScreenshare(self *gst.Element, floorID int) {
 	if !ok {
 		self.Log(CAT, gst.LevelError, fmt.Sprintf("Floor not found\nfloor_id=%d", floorID))
 		self.Error(fmt.Sprintf("Floor not found for floorID=%d", floorID), fmt.Errorf("floor not found"))
+		return
+	}
+	e.roomShare.Store(false)
+
+	if floor.IsGranted() && floor.GetOwner() != VirtualClientID {
+		self.Log(CAT, gst.LevelInfo, fmt.Sprintf("Room screenshare stopped while a device holds the floor\nfloor_id=%d\nowner=%d", floorID, floor.GetOwner()))
 		return
 	}
 
@@ -125,8 +136,15 @@ func (e *BFCPServer) SetupSignals(self *gst.Element) {
 			return false
 		}
 		if floor.IsGranted() && floor.GetOwner() != userID {
-			self.Log(CAT, gst.LevelInfo, fmt.Sprintf("Floor is already granted, rejecting request\nfloor_id=%d\nuser_id=%d", floorID, userID))
-			return false
+			if floor.GetOwner() != VirtualClientID {
+				self.Log(CAT, gst.LevelInfo, fmt.Sprintf("Floor is already granted, rejecting request\nfloor_id=%d\nuser_id=%d", floorID, userID))
+				return false
+			}
+			if err := floor.Release(VirtualClientID); err != nil {
+				self.Log(CAT, gst.LevelWarning, fmt.Sprintf("Failed to release the room screenshare floor for a device request\nfloor_id=%d\nuser_id=%d\nerr=%v", floorID, userID, err))
+				return false
+			}
+			self.Log(CAT, gst.LevelInfo, fmt.Sprintf("Released the room screenshare floor for a device request\nfloor_id=%d\nuser_id=%d", floorID, userID))
 		}
 
 		if floor.GetOwner() == userID && !floor.IsAvailable() {
@@ -168,9 +186,9 @@ func (e *BFCPServer) SetupSignals(self *gst.Element) {
 	e.bfcpServer.OnFloorReleased = func(floorID, userID uint16) {
 		self.Log(CAT, gst.LevelInfo, fmt.Sprintf("Floor released\nfloor_id=%d\nuser_id=%d", floorID, userID))
 
-		if _, err := self.Emit("on-floor-released", int(floorID), int(userID)); err != nil {
-			self.Log(CAT, gst.LevelError, fmt.Sprintf("Error emitting on-floor-released signal\nerr=%v", err))
-			self.Error("Error emitting on-floor-released signal", err)
+		e.emitFloorReleased(self, int(floorID), userID)
+		if userID != VirtualClientID && e.roomShare.Load() {
+			e.regrantRoomShare(self, int(floorID))
 		}
 	}
 
@@ -225,4 +243,29 @@ func (e *BFCPServer) SetupSignals(self *gst.Element) {
 		self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to connect to connect-server signal\nerr=%v", err))
 		self.Error("Failed to connect to connect-server signal", err)
 	}
+}
+
+func (e *BFCPServer) emitFloorReleased(self *gst.Element, floorID int, userID uint16) {
+	if _, err := self.Emit("on-floor-released", floorID, int(userID)); err != nil {
+		self.Log(CAT, gst.LevelError, fmt.Sprintf("Error emitting on-floor-released signal\nerr=%v", err))
+		self.Error("Error emitting on-floor-released signal", err)
+	}
+}
+
+func (e *BFCPServer) regrantRoomShare(self *gst.Element, floorID int) {
+	floor, ok := e.bfcpServer.GetFloor(uint16(floorID))
+	if !ok {
+		return
+	}
+	self.Log(CAT, gst.LevelInfo, fmt.Sprintf("Giving the floor back to the room screenshare\nfloor_id=%d", floorID))
+	wself := glib.WeakRefInit(self)
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		self := gst.ToElement(wself.Get())
+		if self == nil || !e.roomShare.Load() {
+			return
+		}
+		e.grantFloor(self, floor, floorID)
+	}()
 }

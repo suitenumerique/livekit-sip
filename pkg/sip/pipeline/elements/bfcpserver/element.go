@@ -36,6 +36,7 @@ type BFCPServer struct {
 	started      bool
 	constructed  bool
 	requestID    atomic.Int64
+	roomShare    atomic.Bool
 	expectedPeer atomic.Pointer[string]
 	clientMu     sync.Mutex
 	client       *bfcp.UDPClient
