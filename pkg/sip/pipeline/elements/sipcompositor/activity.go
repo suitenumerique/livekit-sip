@@ -22,6 +22,50 @@ type selectorActivity struct {
 	mu         sync.Mutex
 	lastBuffer map[string]time.Time
 	activeName string
+	latestWins bool
+	seq        uint64
+	order      map[string]uint64
+}
+
+func (a *selectorActivity) register(name string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.lastBuffer == nil {
+		a.lastBuffer = make(map[string]time.Time)
+	}
+	if a.order == nil {
+		a.order = make(map[string]uint64)
+	}
+	a.seq++
+	a.order[name] = a.seq
+	if a.activeName == "" {
+		a.activeName = name
+	}
+}
+
+func (a *selectorActivity) observe(name string, now time.Time) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.lastBuffer == nil {
+		a.lastBuffer = make(map[string]time.Time)
+	}
+	a.lastBuffer[name] = now
+	if a.activeName == "" {
+		a.activeName = name
+		return false
+	}
+	if name == a.activeName {
+		return false
+	}
+	if a.latestWins {
+		if a.order[name] <= a.order[a.activeName] {
+			return false
+		}
+	} else if last, ok := a.lastBuffer[a.activeName]; ok && now.Sub(last) <= selectorSilence {
+		return false
+	}
+	a.activeName = name
+	return true
 }
 
 func (a *selectorActivity) setActive(name string) {
@@ -33,6 +77,7 @@ func (a *selectorActivity) setActive(name string) {
 func (a *selectorActivity) forget(name string) {
 	a.mu.Lock()
 	delete(a.lastBuffer, name)
+	delete(a.order, name)
 	if a.activeName == name {
 		a.activeName = ""
 	}
@@ -40,22 +85,16 @@ func (a *selectorActivity) forget(name string) {
 }
 
 // watchSelectorSink installs a buffer probe on a selector sink pad. When a
-// buffer arrives on a non-active branch while the active branch has been
-// silent for more than selectorSilence, the selector switches to that branch
-// and a keyframe is requested from it.
+// buffer arrives on a non-active branch, the selector switches to that branch
+// and a keyframe is requested from it: with latestWins if the branch was added
+// after the active one, otherwise if the active branch has been silent for
+// more than selectorSilence.
 func watchSelectorSink(self *gst.Bin, e *SipCompositor, sink *gst.Pad, label string, branchName string, branch func(*SipCompositor) (*gst.Element, *selectorActivity)) {
 	wself := glib.WeakRefInit(self)
 	eweak := weak.Make(e)
 
 	if _, act := branch(e); act != nil {
-		act.mu.Lock()
-		if act.lastBuffer == nil {
-			act.lastBuffer = make(map[string]time.Time)
-		}
-		if act.activeName == "" {
-			act.activeName = sink.GetName()
-		}
-		act.mu.Unlock()
+		act.register(sink.GetName())
 	}
 
 	sink.AddProbe(gst.PadProbeTypeBuffer, func(pad *gst.Pad, info *gst.PadProbeInfo) gst.PadProbeReturn {
@@ -68,22 +107,8 @@ func watchSelectorSink(self *gst.Bin, e *SipCompositor, sink *gst.Pad, label str
 			return gst.PadProbeOK
 		}
 
-		now := time.Now()
 		name := pad.GetName()
-		act.mu.Lock()
-		act.lastBuffer[name] = now
-		if act.activeName == "" {
-			act.activeName = name
-		}
-		switched := false
-		if name != act.activeName {
-			if last, ok := act.lastBuffer[act.activeName]; !ok || now.Sub(last) > selectorSilence {
-				act.activeName = name
-				switched = true
-			}
-		}
-		act.mu.Unlock()
-		if !switched {
+		if !act.observe(name, time.Now()) {
 			return gst.PadProbeOK
 		}
 

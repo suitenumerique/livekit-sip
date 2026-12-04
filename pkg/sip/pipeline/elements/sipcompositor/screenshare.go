@@ -29,6 +29,7 @@ func (e *SipCompositor) initScreenshare(self *gst.Bin) error {
 
 	self.Log(CAT, gst.LevelInfo, "Initializing screenshare compositor")
 	e.SipCompositorScreenshare = &SipCompositorScreenshare{}
+	e.SipCompositorScreenshare.latestWins = true
 
 	var err error
 	e.SipCompositorScreenshare.InputSelector, err = gst.NewElementWithProperties("input-selector", map[string]interface{}{
