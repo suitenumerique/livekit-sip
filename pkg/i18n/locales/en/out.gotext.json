@@ -118,6 +118,76 @@
             "fuzzy": true
         },
         {
+            "id": "Waiting for approval",
+            "message": "Waiting for approval",
+            "translation": "Waiting for approval",
+            "translatorComment": "Copied from source.",
+            "fuzzy": true
+        },
+        {
+            "id": "You will join the meeting as soon as someone accepts your request. Hang up to cancel the request.",
+            "message": "You will join the meeting as soon as someone accepts your request. Hang up to cancel the request.",
+            "translation": "You will join the meeting as soon as someone accepts your request. Hang up to cancel the request.",
+            "translatorComment": "Copied from source.",
+            "fuzzy": true
+        },
+        {
+            "id": "Waiting for the organiser",
+            "message": "Waiting for the organiser",
+            "translation": "Waiting for the organiser",
+            "translatorComment": "Copied from source.",
+            "fuzzy": true
+        },
+        {
+            "id": "Request accepted",
+            "message": "Request accepted",
+            "translation": "Request accepted",
+            "translatorComment": "Copied from source.",
+            "fuzzy": true
+        },
+        {
+            "id": "You will join the meeting in a few seconds.",
+            "message": "You will join the meeting in a few seconds.",
+            "translation": "You will join the meeting in a few seconds.",
+            "translatorComment": "Copied from source.",
+            "fuzzy": true
+        },
+        {
+            "id": "Request declined",
+            "message": "Request declined",
+            "translation": "Request declined",
+            "translatorComment": "Copied from source.",
+            "fuzzy": true
+        },
+        {
+            "id": "Your request to join has been declined. The call will end.",
+            "message": "Your request to join has been declined. The call will end.",
+            "translation": "Your request to join has been declined. The call will end.",
+            "translatorComment": "Copied from source.",
+            "fuzzy": true
+        },
+        {
+            "id": "No answer",
+            "message": "No answer",
+            "translation": "No answer",
+            "translatorComment": "Copied from source.",
+            "fuzzy": true
+        },
+        {
+            "id": "You can send the request again, or hang up.",
+            "message": "You can send the request again, or hang up.",
+            "translation": "You can send the request again, or hang up.",
+            "translatorComment": "Copied from source.",
+            "fuzzy": true
+        },
+        {
+            "id": "Send the request again",
+            "message": "Send the request again",
+            "translation": "Send the request again",
+            "translatorComment": "Copied from source.",
+            "fuzzy": true
+        },
+        {
             "id": "Waiting for participants",
             "message": "Waiting for participants",
             "translation": "Waiting for participants",

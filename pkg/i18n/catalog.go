@@ -46,45 +46,73 @@ var messageKeyToIndex = map[string]int{
 	"Enter the meeting code, then #":                                    1,
 	"Invalid code":                                                      3,
 	"Join a meeting":                                                    0,
+	"No answer":                                                         17,
 	"No key pressed for %d seconds, the call will end.":                 9,
-	"Participants will appear here as they arrive.":                     11,
-	"Participants will reappear in a moment.":                           13,
-	"Screen sharing has ended":                                          12,
+	"Participants will appear here as they arrive.":                     21,
+	"Participants will reappear in a moment.":                           23,
+	"Request accepted":                                                  13,
+	"Request declined":                                                  15,
+	"Screen sharing has ended":                                          22,
+	"Send the request again":                                            19,
 	"Start over":                                                        6,
 	"Time is up":                                                        8,
-	"Waiting for participants":                                          10,
+	"Waiting for approval":                                              10,
+	"Waiting for participants":                                          20,
+	"Waiting for the organiser":                                         12,
+	"You can send the request again, or hang up.":                       18,
+	"You will join the meeting as soon as someone accepts your request. Hang up to cancel the request.": 11,
+	"You will join the meeting in a few seconds.":                                                       14,
+	"Your request to join has been declined. The call will end.":                                        16,
 }
 
-var enIndex = []uint32{ // 15 elements
+var enIndex = []uint32{ // 25 elements
 	0x00000000, 0x0000000f, 0x0000002e, 0x00000035,
 	0x00000042, 0x0000006b, 0x000000b3, 0x000000be,
-	0x000000d8, 0x000000e3, 0x00000118, 0x00000131,
-	0x0000015f, 0x00000178, 0x000001a0,
-} // Size: 84 bytes
+	0x000000d8, 0x000000e3, 0x00000118, 0x0000012d,
+	0x0000018f, 0x000001a9, 0x000001ba, 0x000001e6,
+	0x000001f7, 0x00000232, 0x0000023c, 0x00000268,
+	0x0000027f, 0x00000298, 0x000002c6, 0x000002df,
+	0x00000307,
+} // Size: 124 bytes
 
-const enData string = "" + // Size: 416 bytes
+const enData string = "" + // Size: 775 bytes
 	"\x02Join a meeting\x02Enter the meeting code, then #\x02Delete\x02Invali" +
 	"d code\x02Attempt: %[1]d/%[2]d. The call will end.\x02Attempt: %[1]d/%[2" +
 	"]d. Check the code in the invitation, then try again.\x02Start over\x02C" +
 	"onnecting to the meeting\x02Time is up\x02No key pressed for %[1]d secon" +
-	"ds, the call will end.\x02Waiting for participants\x02Participants will " +
-	"appear here as they arrive.\x02Screen sharing has ended\x02Participants " +
-	"will reappear in a moment."
+	"ds, the call will end.\x02Waiting for approval\x02You will join the meet" +
+	"ing as soon as someone accepts your request. Hang up to cancel the reque" +
+	"st.\x02Waiting for the organiser\x02Request accepted\x02You will join th" +
+	"e meeting in a few seconds.\x02Request declined\x02Your request to join " +
+	"has been declined. The call will end.\x02No answer\x02You can send the r" +
+	"equest again, or hang up.\x02Send the request again\x02Waiting for parti" +
+	"cipants\x02Participants will appear here as they arrive.\x02Screen shari" +
+	"ng has ended\x02Participants will reappear in a moment."
 
-var frIndex = []uint32{ // 15 elements
+var frIndex = []uint32{ // 25 elements
 	0x00000000, 0x00000017, 0x0000003c, 0x00000044,
 	0x00000052, 0x00000081, 0x000000cf, 0x000000db,
 	0x000000f4, 0x00000105, 0x00000144, 0x0000015f,
-	0x00000196, 0x000001b0, 0x000001e2,
-} // Size: 84 bytes
+	0x000001d6, 0x000001f5, 0x00000207, 0x00000243,
+	0x00000254, 0x0000029f, 0x000002af, 0x000002df,
+	0x000002f3, 0x0000030e, 0x00000345, 0x0000035f,
+	0x00000391,
+} // Size: 124 bytes
 
-const frData string = "" + // Size: 482 bytes
+const frData string = "" + // Size: 913 bytes
 	"\x02Rejoindre une réunion\x02Tapez le code de la réunion, puis #\x02Effa" +
 	"cer\x02Code invalide\x02Essai : %[1]d/%[2]d. L’appel va se terminer.\x02" +
 	"Essai : %[1]d/%[2]d. Vérifiez le code dans l’invitation, puis recommence" +
 	"z.\x02Recommencer\x02Connexion à la réunion\x02Délai dépassé\x02Aucune s" +
-	"aisie depuis %[1]d secondes, l’appel va se terminer.\x02En attente de pa" +
-	"rticipants\x02Les participants apparaîtront ici dès leur arrivée.\x02Fin" +
-	" du partage d’écran\x02Les participants réapparaissent dans un instant."
+	"aisie depuis %[1]d secondes, l’appel va se terminer.\x02En attente d’acc" +
+	"eptation\x02Vous entrerez dans la réunion dès qu’une personne aura accep" +
+	"té votre demande. Raccrochez pour annuler la demande.\x02En attente de l" +
+	"’organisateur\x02Demande acceptée\x02Vous allez rejoindre la réunion d" +
+	"’ici quelques secondes.\x02Demande refusée\x02Votre demande de partici" +
+	"pation a été refusée. L’appel va se terminer.\x02Aucune réponse\x02Vous " +
+	"pouvez renvoyer la demande, ou raccrocher.\x02Renvoyer la demande\x02En " +
+	"attente de participants\x02Les participants apparaîtront ici dès leur ar" +
+	"rivée.\x02Fin du partage d’écran\x02Les participants réapparaissent dans" +
+	" un instant."
 
-	// Total table size 1066 bytes (1KiB); checksum: AB95B058
+	// Total table size 1936 bytes (1KiB); checksum: 7AC16BC2
