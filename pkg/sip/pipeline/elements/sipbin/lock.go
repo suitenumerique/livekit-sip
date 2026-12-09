@@ -126,6 +126,18 @@ func (t *SipTransaction) TakeOverIfPending(kind TransactionPendingKind) bool {
 	return true
 }
 
+func (t *SipTransaction) ReleaseIfPending(kind TransactionPendingKind, current func() bool) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || t.Pending() != kind || !current() {
+		return false
+	}
+	t.active = false
+	t.pending.Store(int32(TransactionPendingKindNone))
+	t.cond.Broadcast()
+	return true
+}
+
 func (t *SipTransaction) Close() {
 	t.mu.Lock()
 	if !t.closed && t.done != nil {

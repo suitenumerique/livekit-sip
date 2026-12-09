@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/go-gst/go-gst/gst"
+	"github.com/go-gst/go-gst/gst/gstsdp"
 	"github.com/livekit/protocol/livekit"
 )
 
@@ -26,9 +27,15 @@ func (e *SipBin) OnAckSDP(self *gst.Bin, b []byte) error {
 
 	// late offer answer
 	if len(b) > 0 {
-		if err := e.handleAnswerSdp(self, b); err != nil {
-			self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to handle answer SDP in AckSDP\nerr=%v", err))
-			return err
+		answer, err := gstsdp.ParseSDPMessage(string(b))
+		if err == nil && answer.MediasLen() == 0 {
+			err = fmt.Errorf("answer SDP has no media")
+		}
+		if err == nil {
+			err = e.handleAnswerSdp(self, b)
+		}
+		if err != nil {
+			self.Log(CAT, gst.LevelError, fmt.Sprintf("Ignoring invalid answer SDP in ACK\nerr=%v", err))
 		}
 	}
 

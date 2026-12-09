@@ -35,7 +35,7 @@ func (e *SipBin) handleOfferSdp(self *gst.Bin, offerData []byte) ([]byte, error)
 		if err != nil {
 			return nil, fmt.Errorf("failed to build offer: %w", err)
 		}
-		e.transaction.SetPending(TransactionPendingKindAck)
+		e.awaitAck(self)
 		return offer, err
 	}
 
@@ -213,7 +213,7 @@ func (e *SipBin) handleOfferSdp(self *gst.Bin, offerData []byte) ([]byte, error)
 
 	e.Medias = medias
 
-	e.transaction.SetPending(TransactionPendingKindAck)
+	e.awaitAck(self)
 
 	self.Log(CAT, gst.LevelInfo, fmt.Sprintf("Generated answer SDP\nsdp=%s", answerData))
 
@@ -230,6 +230,31 @@ func (e *SipBin) handleOfferSdp(self *gst.Bin, offerData []byte) ([]byte, error)
 // offerReadyTimeout bounds how long an incoming offer waits for a pending
 // transaction.
 var offerReadyTimeout = 5 * time.Second
+
+var ackTimeout = 32 * time.Second
+
+func (e *SipBin) awaitAck(self *gst.Bin) {
+	e.transaction.SetPending(TransactionPendingKindAck)
+	transactionID := e.transactionID.Load()
+	weakself := glib.WeakRefInit(self)
+	weake := weak.Make(e)
+	timeout := ackTimeout
+	time.AfterFunc(timeout, func() {
+		e := weake.Value()
+		if e == nil {
+			return
+		}
+		released := e.transaction.ReleaseIfPending(TransactionPendingKindAck, func() bool {
+			return e.transactionID.CompareAndSwap(transactionID, transactionID+1)
+		})
+		if !released {
+			return
+		}
+		if self := gst.ToGstBin(weakself.Get()); self != nil && self.Instance() != nil {
+			self.Log(CAT, gst.LevelWarning, fmt.Sprintf("No ACK received for the last SDP, negotiation released\ntimeout=%s", timeout))
+		}
+	})
+}
 
 func (e *SipBin) OnOfferSdp(self *gst.Bin, offerData []byte) ([]byte, error) {
 	// Concurrent incoming offer (glare): drop our pending outgoing offer and answer this one.

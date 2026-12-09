@@ -388,7 +388,7 @@ func (s *Server) processInvite(req *sip.Request, tx sip.ServerTransaction) (retE
 		cc.refresher = existing.cc.refresher
 		existing.cc.mu.RUnlock()
 		offerData := req.Body()
-		if existing.medias != nil && len(offerData) > 0 {
+		if existing.medias != nil {
 			answerData, err := existing.medias.AnswerSDP(offerData)
 			if err != nil {
 				existing.log().Errorw("Cannot create SDP answer for re-INVITE", err)
