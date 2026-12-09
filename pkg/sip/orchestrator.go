@@ -80,6 +80,8 @@ type MediaOrchestrator struct {
 	wg    sync.WaitGroup
 
 	dtmfHandler func(ev dtmf.Event)
+
+	lastFastUpdate atomic.Int64
 }
 
 func NewMediaOrchestrator(log logger.Logger, ctx context.Context, handler CallHandler, sipCallID string, opts *MediaOptions) (*MediaOrchestrator, error) {
@@ -364,6 +366,7 @@ func (o *MediaOrchestrator) loopEvents() {
 	sendOfferCh := o.pipeline.SendOfferCh()
 	dtmfCh := o.pipeline.DTMF()
 	var lastDTMF pipeline.DTMFEvent
+	var pairs dtmfPairs
 	for {
 		select {
 		case <-o.ctx.Done():
@@ -377,6 +380,10 @@ func (o *MediaOrchestrator) loopEvents() {
 			if !ok {
 				continue
 			}
+			if pairs.drop(&lastDTMF, ev) {
+				o.log.Infow("Dropped DTMF event already received with another method", "method", dtmfMethodName(ev.Method))
+				continue
+			}
 			if since, dup := duplicateDTMF(lastDTMF, ev); dup {
 				o.log.Infow("Dropped duplicate DTMF event", "method", dtmfMethodName(ev.Method), "previousMethod", dtmfMethodName(lastDTMF.Method), "sinceLastMs", since.Milliseconds())
 				continue
@@ -385,6 +392,7 @@ func (o *MediaOrchestrator) loopEvents() {
 				o.log.Infow("DTMF method", "method", dtmfMethodName(ev.Method))
 			}
 			lastDTMF = ev
+			pairs.add(ev)
 			nb := ev.Number
 			digit, ok := dtmfMap[nb]
 			if !ok {
@@ -482,12 +490,56 @@ func duplicateDTMF(last, ev pipeline.DTMFEvent) (time.Duration, bool) {
 	return since, !last.At.IsZero() && ev.Number == last.Number && since < dtmfDuplicateWindow
 }
 
+const (
+	dtmfMethodInfo        = 3
+	dtmfCrossMethodWindow = 500 * time.Millisecond
+	fastUpdateMinInterval = time.Second
+)
+
+type dtmfPairs struct {
+	recent []pipeline.DTMFEvent
+}
+
+func (d *dtmfPairs) match(ev pipeline.DTMFEvent) bool {
+	kept := d.recent[:0]
+	found := false
+	for _, prev := range d.recent {
+		if ev.At.Sub(prev.At) >= dtmfCrossMethodWindow {
+			continue
+		}
+		if !found && prev.Number == ev.Number && (prev.Method == dtmfMethodInfo) != (ev.Method == dtmfMethodInfo) {
+			found = true
+			continue
+		}
+		kept = append(kept, prev)
+	}
+	d.recent = kept
+	return found
+}
+
+func (d *dtmfPairs) drop(last *pipeline.DTMFEvent, ev pipeline.DTMFEvent) bool {
+	if !d.match(ev) {
+		return false
+	}
+	if last.Number == ev.Number {
+		// Restart the same-key window from the dropped copy.
+		last.At = ev.At
+	}
+	return true
+}
+
+func (d *dtmfPairs) add(ev pipeline.DTMFEvent) {
+	d.recent = append(d.recent, ev)
+}
+
 func dtmfMethodName(method int) string {
 	switch method {
 	case 1:
 		return "rfc4733"
 	case 2:
 		return "inband"
+	case dtmfMethodInfo:
+		return "info"
 	default:
 		return strconv.Itoa(method)
 	}
@@ -510,6 +562,38 @@ var dtmfMap = map[int]byte{
 
 func (o *MediaOrchestrator) DtmfHandler(h func(ev dtmf.Event)) {
 	o.dtmfHandler = h
+}
+
+func (o *MediaOrchestrator) InfoDTMF(number int) {
+	if o.closed.Load() {
+		return
+	}
+	select {
+	case o.pipeline.DTMF() <- pipeline.DTMFEvent{Number: number, Method: dtmfMethodInfo, At: time.Now()}:
+	default:
+		o.log.Warnw("DTMF queue full, dropping INFO digit", nil)
+	}
+}
+
+func (o *MediaOrchestrator) ForceKeyframeToDevice() {
+	if o.closed.Load() {
+		return
+	}
+	now := time.Now().UnixNano()
+	last := o.lastFastUpdate.Load()
+	if last != 0 && time.Duration(now-last) < fastUpdateMinInterval {
+		o.log.Debugw("Ignoring fast update request, one was sent recently")
+		return
+	}
+	if !o.lastFastUpdate.CompareAndSwap(last, now) {
+		return
+	}
+	requested, err := o.pipeline.ForceKeyframeToDevice()
+	if err != nil {
+		o.log.Infow("Cannot request keyframe toward the device", "error", err)
+		return
+	}
+	o.log.Infow("Requested keyframe toward the device", "streams", requested)
 }
 
 func (o *MediaOrchestrator) ShowScreen(s livekitcompositor.Screen) {

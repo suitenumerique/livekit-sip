@@ -337,6 +337,8 @@ func (c *Client) OnRequest(req *sip.Request, tx sip.ServerTransaction) bool {
 		return c.onNotify(req, tx)
 	case "UPDATE":
 		return c.onUpdate(req, tx)
+	case "INFO":
+		return c.onInfo(req, tx)
 	}
 }
 

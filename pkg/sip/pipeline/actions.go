@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/go-gst/go-gst/gst"
+	"github.com/livekit/protocol/livekit"
+	"github.com/livekit/sip/pkg/sip/pipeline/elements/transcode/keyframe"
 	"golang.org/x/sys/unix"
 )
 
@@ -81,6 +83,24 @@ func (p *Pipeline) EmitOfferAborted() error {
 		return fmt.Errorf("failed to emit abort-offer: %w", err)
 	}
 	return nil
+}
+
+func (p *Pipeline) ForceKeyframeToDevice() (int, error) {
+	sipBin, err := p.sipBin()
+	if err != nil {
+		return 0, err
+	}
+	requested := 0
+	for _, kind := range []livekit.TrackSource{livekit.TrackSource_CAMERA, livekit.TrackSource_SCREEN_SHARE} {
+		pad := sipBin.GetStaticPad(fmt.Sprintf("send_rtp_sink_%d", int(kind)))
+		if pad == nil {
+			continue
+		}
+		if keyframe.PushForceKeyUnit(pad) {
+			requested++
+		}
+	}
+	return requested, nil
 }
 
 func (p *Pipeline) EmitCreateOfferSDP() (string, error) {
