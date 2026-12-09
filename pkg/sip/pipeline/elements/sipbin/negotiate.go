@@ -1,6 +1,7 @@
 package sipbin
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/rand"
@@ -651,6 +652,7 @@ func (e *SipBin) earlyReinvite(self *gst.Bin) {
 	weake := weak.Make(e)
 
 	transactionID := e.transactionID.Load() + 1
+	closed := e.transaction.Closed()
 
 	e.wg.Add(1)
 	go func() {
@@ -659,7 +661,16 @@ func (e *SipBin) earlyReinvite(self *gst.Bin) {
 		if !waitEarlyReinviteAck(weakself, weake, transactionID) {
 			return
 		}
-		time.Sleep(earlyReinviteDelay)
+		delay := time.NewTimer(earlyReinviteDelay)
+		defer delay.Stop()
+		select {
+		case <-delay.C:
+		case <-closed:
+			if self := gst.ToGstBin(weakself.Get()); self != nil && self.Instance() != nil {
+				self.Log(CAT, gst.LevelInfo, "Not sending early reinvite offer because the call is closing")
+			}
+			return
+		}
 
 		self := gst.ToGstBin(weakself.Get())
 		e := weake.Value()
@@ -668,6 +679,10 @@ func (e *SipBin) earlyReinvite(self *gst.Bin) {
 		}
 
 		unlock, err := e.transaction.WaitReady()
+		if errors.Is(err, ErrTransactionClosed) {
+			self.Log(CAT, gst.LevelInfo, "Not sending early reinvite offer because the call is closing")
+			return
+		}
 		if err != nil {
 			self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to start SIP transaction for sending offer\nerr=%v", err))
 			return
@@ -734,6 +749,10 @@ func waitEarlyReinviteAck(weakself *glib.WeakRef, weake weak.Pointer[SipBin], tr
 		return false
 	}
 	unlock, err := e.transaction.WaitReady()
+	if errors.Is(err, ErrTransactionClosed) {
+		self.Log(CAT, gst.LevelInfo, "Not sending early reinvite offer because the call is closing")
+		return false
+	}
 	if err != nil {
 		self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to wait for the ACK before the early reinvite\nerr=%v", err))
 		return false
@@ -764,6 +783,10 @@ func (e *SipBin) clearTracks(self *gst.Bin) {
 	go func() {
 		defer e.wg.Done()
 		unlock, err := e.transaction.WaitReady()
+		if errors.Is(err, ErrTransactionClosed) {
+			self.Log(CAT, gst.LevelInfo, "Not cleaning up tracks because the call is closing")
+			return
+		}
 		if err != nil {
 			self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to start SIP transaction for sending offer\nerr=%v", err))
 			return

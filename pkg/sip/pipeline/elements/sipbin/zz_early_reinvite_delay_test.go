@@ -62,3 +62,38 @@ func TestEarlyReinvite_CancelledByDeviceReinviteAfterAck(t *testing.T) {
 
 	assertNoOffer(t, ch, earlyReinviteDelay+time.Second)
 }
+
+func TestEarlyReinvite_CallClosedDuringDelay(t *testing.T) {
+	f := newFixture(t, []*gst.Caps{pcmuCaps(), h264Caps()})
+	ch := f.connectSendOffer(t)
+
+	f.emitOffer(t, cameraAndBfcpOffer)
+	f.emitAck(t)
+	time.Sleep(100 * time.Millisecond)
+
+	start := time.Now()
+	f.close()
+	if d := time.Since(start); d > earlyReinviteDelay/2 {
+		t.Fatalf("closing took %v: the early reinvite delay was not interrupted", d)
+	}
+	assertNoOffer(t, ch, earlyReinviteDelay)
+}
+
+func TestSipTransaction_ClosedChannel(t *testing.T) {
+	tr := NewSipTransaction()
+	select {
+	case <-tr.Closed():
+		t.Fatal("transaction reported closed before Close")
+	default:
+	}
+	tr.Close()
+	tr.Close()
+	select {
+	case <-tr.Closed():
+	default:
+		t.Fatal("transaction not reported closed after Close")
+	}
+	if _, err := tr.WaitReady(); err != ErrTransactionClosed {
+		t.Fatalf("expected ErrTransactionClosed, got %v", err)
+	}
+}

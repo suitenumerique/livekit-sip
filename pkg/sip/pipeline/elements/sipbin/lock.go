@@ -21,7 +21,7 @@ const (
 )
 
 func NewSipTransaction() *SipTransaction {
-	t := &SipTransaction{}
+	t := &SipTransaction{done: make(chan struct{})}
 	t.cond = sync.NewCond(&t.mu)
 	t.pending.Store(int32(TransactionPendingKindNone))
 	return t
@@ -33,6 +33,7 @@ type SipTransaction struct {
 	active  bool
 	pending atomic.Int32
 	closed  bool
+	done    chan struct{}
 }
 
 func (t *SipTransaction) WaitReady() (unlock func(), err error) {
@@ -127,7 +128,14 @@ func (t *SipTransaction) TakeOverIfPending(kind TransactionPendingKind) bool {
 
 func (t *SipTransaction) Close() {
 	t.mu.Lock()
+	if !t.closed && t.done != nil {
+		close(t.done)
+	}
 	t.closed = true
 	t.cond.Broadcast()
 	t.mu.Unlock()
+}
+
+func (t *SipTransaction) Closed() <-chan struct{} {
+	return t.done
 }
