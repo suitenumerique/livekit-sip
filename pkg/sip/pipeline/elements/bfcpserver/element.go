@@ -40,6 +40,11 @@ type BFCPServer struct {
 	expectedPeer atomic.Pointer[string]
 	clientMu     sync.Mutex
 	client       *bfcp.UDPClient
+	clientUserID atomic.Int32
+
+	lastIn             atomic.Pointer[incomingMessage]
+	lastFloorRequest   atomic.Pointer[incomingMessage]
+	lastRemoteDecision atomic.Uint64
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -163,7 +168,9 @@ func (e *BFCPServer) Constructed(instance *glib.Object) {
 		config.PortMax = int(e.portEnd)
 	}
 
-	config.Logger = NewGstLogger(self)
+	logger := NewGstLogger(self)
+	logger.onErrorSent = e.errorSent
+	config.Logger = logger
 
 	config.Transport = bfcp.TransportUDP
 

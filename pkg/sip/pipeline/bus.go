@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-gst/go-gst/gst"
 	"github.com/livekit/sip/pkg/sip/pipeline/elements/apperror"
+	"github.com/livekit/sip/pkg/sip/pipeline/elements/bfcpserver"
 	"github.com/livekit/sip/pkg/sip/pipeline/elements/sipcompositor"
 )
 
@@ -112,6 +113,11 @@ func (p *Pipeline) onMessage(msg *gst.Message) bool {
 				branch, _ := structure.GetValue("branch")
 				pad, _ := structure.GetValue("pad")
 				p.SipIo.log.Infow("Switched input-selector to another branch", "kind", kind, "branch", branch, "pad", pad)
+			}
+			return true
+		case bfcpserver.FloorDecisionMessage:
+			if p.SipIo != nil {
+				p.SipIo.log.Infow("BFCP floor decision", bfcpserver.FloorDecisionFields(structure)...)
 			}
 			return true
 		default:

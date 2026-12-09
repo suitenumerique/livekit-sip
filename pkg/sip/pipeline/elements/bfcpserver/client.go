@@ -46,16 +46,25 @@ func (e *BFCPServer) connectServer(self *gst.Element, remoteAddr string, confID,
 	client.OnFloorGranted = func(floorID, requestID uint16) {
 		if self := gst.ToElement(wself.Get()); self != nil {
 			self.Log(CAT, gst.LevelInfo, fmt.Sprintf("Floor granted by remote server\nfloor_id=%d\nrequest_id=%d", floorID, requestID))
+			if e.remoteDecisionChanged(partyRoom, floorID, requestID, bfcp.RequestStatusGranted) {
+				postFloorDecision(self, "granted", partyRoom, int(floorID), userID, "requestID", int(requestID))
+			}
 		}
 	}
 	client.OnFloorDenied = func(floorID, requestID uint16) {
 		if self := gst.ToElement(wself.Get()); self != nil {
 			self.Log(CAT, gst.LevelWarning, fmt.Sprintf("Floor denied by remote server\nfloor_id=%d\nrequest_id=%d", floorID, requestID))
+			if e.remoteDecisionChanged(partyRoom, floorID, requestID, bfcp.RequestStatusDenied) {
+				postFloorDecision(self, "denied", partyRoom, int(floorID), userID, "requestID", int(requestID))
+			}
 		}
 	}
 	client.OnFloorReleased = func(floorID uint16) {
 		if self := gst.ToElement(wself.Get()); self != nil {
 			self.Log(CAT, gst.LevelInfo, fmt.Sprintf("Own floor released on remote server\nfloor_id=%d", floorID))
+			if e.remoteDecisionChanged(partyRoom, floorID, 0, bfcp.RequestStatusReleased) {
+				postFloorDecision(self, "released", partyRoom, int(floorID), userID)
+			}
 		}
 	}
 	client.OnFloorStatus = func(floorID, beneficiaryID uint16, status bfcp.RequestStatus) {
@@ -74,6 +83,7 @@ func (e *BFCPServer) connectServer(self *gst.Element, remoteAddr string, confID,
 	e.clientMu.Lock()
 	previous := e.client
 	e.client = client
+	e.clientUserID.Store(int32(userID))
 	e.clientMu.Unlock()
 	if previous != nil {
 		previous.Close()
@@ -98,6 +108,9 @@ func (e *BFCPServer) remoteFloorStatus(self *gst.Element, floorID, beneficiaryID
 
 	switch status {
 	case bfcp.RequestStatusGranted:
+		if e.remoteDecisionChanged(partyDevice, floorID, beneficiaryID, status) {
+			postFloorDecision(self, "granted", partyDevice, int(floorID), int(beneficiaryID), "status", status.String())
+		}
 		if _, err := self.Emit("on-floor-requested", int(floorID), remoteUserID, int(beneficiaryID)); err != nil {
 			self.Log(CAT, gst.LevelWarning, fmt.Sprintf("Failed to emit on-floor-requested signal\nerr=%v", err))
 		}
@@ -105,6 +118,9 @@ func (e *BFCPServer) remoteFloorStatus(self *gst.Element, floorID, beneficiaryID
 			self.Log(CAT, gst.LevelWarning, fmt.Sprintf("Failed to emit on-floor-granted signal\nerr=%v", err))
 		}
 	case bfcp.RequestStatusReleased, bfcp.RequestStatusRevoked, bfcp.RequestStatusCancelled:
+		if e.remoteDecisionChanged(partyDevice, floorID, beneficiaryID, status) {
+			postFloorDecision(self, "released", partyDevice, int(floorID), int(beneficiaryID), "status", status.String())
+		}
 		if _, err := self.Emit("on-floor-released", int(floorID), remoteUserID); err != nil {
 			self.Log(CAT, gst.LevelWarning, fmt.Sprintf("Failed to emit on-floor-released signal\nerr=%v", err))
 		}
@@ -113,6 +129,7 @@ func (e *BFCPServer) remoteFloorStatus(self *gst.Element, floorID, beneficiaryID
 
 func (e *BFCPServer) clientStartScreenshare(self *gst.Element, client *bfcp.UDPClient, floorID int) {
 	self.Log(CAT, gst.LevelInfo, fmt.Sprintf("Requesting floor from remote server\nfloor_id=%d", floorID))
+	postFloorDecision(self, "requested", partyRoom, floorID, int(e.clientUserID.Load()))
 	wself := glib.WeakRefInit(self)
 	e.wg.Add(1)
 	go func() {

@@ -16,7 +16,18 @@ func NewGstLogger(self *gst.Element) *GstLogger {
 }
 
 type GstLogger struct {
-	wself *glib.WeakRef
+	wself       *glib.WeakRef
+	onErrorSent func(self *gst.Element, errorCode, errorInfo string)
+}
+
+func kvString(keysAndValues []interface{}, key string) string {
+	for i := 0; i+1 < len(keysAndValues); i += 2 {
+		if k, ok := keysAndValues[i].(string); ok && k == key {
+			v, _ := keysAndValues[i+1].(string)
+			return v
+		}
+	}
+	return ""
 }
 
 // Debugw implements [bfcp.Logger].
@@ -80,6 +91,11 @@ func (g *GstLogger) Infow(msg string, keysAndValues ...interface{}) {
 
 // Warnw implements [bfcp.Logger].
 func (g *GstLogger) Warnw(msg string, err error, keysAndValues ...interface{}) {
+	if g.onErrorSent != nil && (msg == "bfcp.udp.error.sent" || msg == "bfcp.error.sent") {
+		if self := gst.ToElement(g.wself.Get()); self != nil && self.Instance() != nil {
+			g.onErrorSent(self, kvString(keysAndValues, "errorCode"), kvString(keysAndValues, "errorInfo"))
+		}
+	}
 	fields := lo.Chunk(keysAndValues, 2)
 	for _, kv := range fields {
 		if len(kv) < 2 {
