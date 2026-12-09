@@ -19,6 +19,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/livekit/protocol/livekit"
 	"github.com/livekit/psrpc"
 	"github.com/livekit/sipgo/sip"
 
@@ -77,17 +78,17 @@ func (u lobbyUI) Play(ctx context.Context, p lobby.Prompt) {
 	}
 }
 
-func (c *inboundCall) participantFallback(req *sip.Request, p *ParticipantConfig) {
-	if c.cc.From().User != "" {
-		return
+func (c *inboundCall) participantFromSIP(ctx context.Context, req *sip.Request, p *ParticipantConfig) {
+	id, name := p.Identity, p.Name
+	sipParticipant(req, string(c.cc.ID()), p)
+	if p.Identity != id {
+		c.state.Update(ctx, func(info *livekit.SIPCallInfo) {
+			info.ParticipantIdentity = p.Identity
+		})
 	}
-	id, name := sipFallbackParticipant(req)
-	if id == "" || id == p.Identity {
-		return
+	if p.Identity != id || p.Name != name {
+		c.log().Infow("SIP participant", "participant", p.Identity, "participantName", p.Name)
 	}
-	p.Identity = id
-	p.Name = name
-	c.log().Infow("derived participant from SIP/SDP (no From user)", "participant", id, "participantName", name)
 }
 
 func lobbyUsername(p *ParticipantConfig) string {
@@ -130,7 +131,7 @@ func (c *inboundCall) lobbyWait(ctx context.Context, req *sip.Request, scr promp
 	}()
 
 	p := &disp.Room.Participant
-	c.participantFallback(req, p)
+	c.participantFromSIP(ctx, req, p)
 	from := c.cc.From()
 	caller := lobby.Caller{
 		Pin:      pin,

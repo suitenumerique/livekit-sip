@@ -26,6 +26,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/frostbyte73/core"
 	"github.com/icholy/digest"
@@ -377,7 +378,11 @@ func (s *Server) processInvite(req *sip.Request, tx sip.ServerTransaction) (retE
 		}
 	}
 
-	log.Infow("processing invite")
+	var userAgent string
+	if h := req.GetHeader("User-Agent"); h != nil {
+		userAgent = h.Value()
+	}
+	log.Infow("processing invite", "fromName", req.From().DisplayName, "userAgent", userAgent)
 
 	s.cmu.RLock()
 	existing := s.byLocalTag[cc.ID()]
@@ -845,10 +850,9 @@ func sipIdentitySlug(s string) string {
 	return strings.Trim(b.String(), "-")
 }
 
-// sipFallbackParticipant builds a unique identity (SDP o= model + Contact host + From host)
-// and a friendly name (model + host) for a device that supplied no From user. Returns an
-// empty identity when there is nothing to key on.
-func sipFallbackParticipant(req *sip.Request) (identity, name string) {
+// sipFallbackIdentity builds an identity (SDP o= model + Contact host + From host) for a
+// device that supplied no From user. Returns an empty identity when there is nothing to key on.
+func sipFallbackIdentity(req *sip.Request) string {
 	var lanIP, pubHost string
 	if from := req.From(); from != nil {
 		lanIP = from.Address.Host
@@ -864,17 +868,60 @@ func sipFallbackParticipant(req *sip.Request) (identity, name string) {
 		}
 	}
 	if len(parts) == 0 {
-		return "", ""
+		return ""
 	}
-	label := model
-	if label == "" {
-		label = "Phone"
+	return "sip_" + strings.Join(parts, "_")
+}
+
+var sdpModelNames = map[string]string{
+	"tandberg":    "Cisco",
+	"huawei":      "Huawei",
+	"groupseries": "Poly GroupSeries",
+}
+
+func hasLetter(s string) bool {
+	return strings.IndexFunc(s, unicode.IsLetter) >= 0
+}
+
+func sipParticipantName(req *sip.Request, dispatchName string) string {
+	var user string
+	if from := req.From(); from != nil {
+		if name := strings.Join(strings.Fields(from.DisplayName), " "); hasLetter(name) {
+			return name
+		}
+		user = from.Address.User
 	}
-	host := lanIP
-	if host == "" {
-		host = pubHost
+	if user != "" {
+		if hasLetter(user) {
+			return user
+		}
+		return dispatchName
 	}
-	return "sip_" + strings.Join(parts, "_"), strings.TrimSpace(label + " " + host)
+	model := sdpOriginUsername(req.Body())
+	if name, ok := sdpModelNames[strings.ToLower(model)]; ok {
+		return name
+	}
+	if hasLetter(model) {
+		return model
+	}
+	return "Phone"
+}
+
+func sipCallIdentity(identity, callID string) string {
+	if callID == "" || strings.HasSuffix(identity, "_"+callID) {
+		return identity
+	}
+	return identity + "_" + callID
+}
+
+func sipParticipant(req *sip.Request, callID string, p *ParticipantConfig) {
+	if from := req.From(); from == nil || from.Address.User == "" {
+		if id := sipFallbackIdentity(req); id != "" {
+			p.Identity = id
+		}
+	}
+	p.Identity = sipCallIdentity(p.Identity, callID)
+	p.Name = sipParticipantName(req, p.Name)
 }
 
 func (c *inboundCall) handleInvite(ctx context.Context, tid traceid.ID, req *sip.Request, trunkID string, conf *config.Config) error {
@@ -1111,8 +1158,7 @@ func (c *inboundCall) handleInvite(ctx context.Context, tid traceid.ID, req *sip
 		}
 	}
 	p := &disp.Room.Participant
-	// No From user: derive a unique identity/name from the SIP/SDP instead of the proxy IP.
-	c.participantFallback(req, p)
+	c.participantFromSIP(ctx, req, p)
 	p.Attributes = HeadersToAttrs(p.Attributes, disp.HeadersToAttributes, disp.IncludeHeaders, c.cc, nil)
 	if disp.MaxCallDuration <= 0 || disp.MaxCallDuration > maxCallDuration {
 		disp.MaxCallDuration = maxCallDuration

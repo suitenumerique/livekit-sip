@@ -24,23 +24,19 @@ func TestSipIdentitySlug(t *testing.T) {
 	require.Equal(t, "", sipIdentitySlug(""))
 }
 
-func TestSipFallbackParticipant_ModelAndHosts(t *testing.T) {
+func TestSipFallbackIdentity_ModelAndHosts(t *testing.T) {
 	req := sip.NewRequest(sip.INVITE, sip.Uri{Host: "10.12.0.49"})
 	req.AppendHeader(&sip.FromHeader{Address: sip.Uri{Host: "192.168.0.104"}})
 	req.AppendHeader(&sip.ContactHeader{Address: sip.Uri{Host: "82.65.20.145", Port: 37524}})
 	req.SetBody([]byte("v=0\r\no=X30 1660198437 0 IN IP4 10.12.0.49\r\nm=audio 5000 RTP/AVP 0\r\n"))
 
-	id, name := sipFallbackParticipant(req)
-	require.Equal(t, "sip_x30_82-65-20-145_192-168-0-104", id)
-	require.Equal(t, "X30 192.168.0.104", name)
+	require.Equal(t, "sip_x30_82-65-20-145_192-168-0-104", sipFallbackIdentity(req))
 }
 
-func TestSipFallbackParticipant_NoModelNoContact(t *testing.T) {
+func TestSipFallbackIdentity_NoModelNoContact(t *testing.T) {
 	req := sip.NewRequest(sip.INVITE, sip.Uri{Host: "10.12.0.49"})
 	req.AppendHeader(&sip.FromHeader{Address: sip.Uri{Host: "192.168.0.104"}})
 	req.SetBody([]byte("v=0\r\no=- 1 1 IN IP4 10.12.0.49\r\n"))
 
-	id, name := sipFallbackParticipant(req)
-	require.Equal(t, "sip_192-168-0-104", id)
-	require.Equal(t, "Phone 192.168.0.104", name)
+	require.Equal(t, "sip_192-168-0-104", sipFallbackIdentity(req))
 }
