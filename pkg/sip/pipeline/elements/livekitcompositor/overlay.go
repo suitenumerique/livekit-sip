@@ -31,6 +31,13 @@ const (
 
 var mosaicBackground = hexRGB(0x181B24)
 
+const cameraLabelClearance = 48.0
+
+func cameraLabelBottom(bottom float64, frameW, frameH int) float64 {
+	scale := math.Min(float64(frameW)/screenRefW, float64(frameH)/screenRefH)
+	return math.Min(bottom, float64(frameH)-(screenFooterBottom+cameraLabelClearance)*scale)
+}
+
 var muteIconSurface *cairo.Surface
 
 func init() {
@@ -390,7 +397,7 @@ func (e *LivekitCompositor) cameraOverlayDrawCallback(self *gst.Bin, overlay *gs
 		// around that center, so its top-left lands at (iconLeft, iconTop).
 		const tileInset = 8.0
 		iconCenterX := x + tileInset + muteIconBoxSize/2
-		iconCenterY := y + th - tileInset - muteIconBoxSize/2
+		iconCenterY := cameraLabelBottom(y+th-tileInset, vW, vH) - muteIconBoxSize/2
 		iconTop := iconCenterY - muteIconBoxSize/2
 		iconRight := iconCenterX + muteIconBoxSize/2
 
