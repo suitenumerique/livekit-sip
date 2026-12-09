@@ -899,7 +899,12 @@ func (c *inboundCall) handleInvite(ctx context.Context, tid traceid.ID, req *sip
 	if h := req.GetHeader("X-PIN"); h != nil {
 		pin = strings.TrimSpace(h.Value())
 	}
-	c.s.meet.preCreateDispatchRule(ctx, c.log(), pin)
+	lobbyRequired, err := c.meetJoin(ctx, pin)
+	if err != nil {
+		c.cc.RespondAndDrop(sip.StatusServiceUnavailable, "Try again later")
+		c.close(ctx, callDropped, stats.ServerError("lobby-unavailable"))
+		return psrpc.NewErrorf(psrpc.Unavailable, "meet lobby unavailable")
+	}
 	disp := c.s.handler.DispatchCall(ctx, &CallInfo{
 		TrunkID: trunkID,
 		Call:    c.call,
@@ -1072,9 +1077,10 @@ func (c *inboundCall) handleInvite(ctx context.Context, tid traceid.ID, req *sip
 		return true, nil
 	}
 
+	answerFirst := pinPrompt || lobbyRequired
 	ok := false
 	var answerData []byte
-	if pinPrompt {
+	if answerFirst {
 		var err error
 		// Accept the call first on the SIP side, so that we can send audio prompts.
 		// This also means we have to pick encryption setting early, before room is selected.
@@ -1086,7 +1092,12 @@ func (c *inboundCall) handleInvite(ctx context.Context, tid traceid.ID, req *sip
 		if ok, err = acceptCall(answerData); !ok {
 			return err // could be success if the caller hung up
 		}
-		disp, ok, err = c.pinPrompt(ctx, trunkID)
+		if pinPrompt {
+			disp, ok, err = c.pinPrompt(ctx, req, trunkID)
+		} else {
+			scr := newPromptScreens(c.s.conf.Lang, c.s.conf.PinLength, c.s.conf.PinAttempts)
+			ok, err = c.lobbyWait(ctx, req, scr, pin, &disp)
+		}
 		if !ok {
 			return err // already sent a response. Could be success if user hung up
 		}
@@ -1100,13 +1111,7 @@ func (c *inboundCall) handleInvite(ctx context.Context, tid traceid.ID, req *sip
 	}
 	p := &disp.Room.Participant
 	// No From user: derive a unique identity/name from the SIP/SDP instead of the proxy IP.
-	if c.cc.From().User == "" {
-		if id, name := sipFallbackParticipant(req); id != "" {
-			p.Identity = id
-			p.Name = name
-			c.log().Infow("derived participant from SIP/SDP (no From user)", "participant", id, "participantName", name)
-		}
-	}
+	c.participantFallback(req, p)
 	p.Attributes = HeadersToAttrs(p.Attributes, disp.HeadersToAttributes, disp.IncludeHeaders, c.cc, nil)
 	if disp.MaxCallDuration <= 0 || disp.MaxCallDuration > maxCallDuration {
 		disp.MaxCallDuration = maxCallDuration
@@ -1119,14 +1124,14 @@ func (c *inboundCall) handleInvite(ctx context.Context, tid traceid.ID, req *sip
 	ctx, cancel := context.WithTimeout(ctx, disp.MaxCallDuration)
 	defer cancel()
 	status := CallRinging
-	if pinPrompt {
+	if answerFirst {
 		status = CallActive
 	}
 	if err := c.joinRoom(ctx, disp.Room, status); err != nil {
 		return errors.Wrap(err, "failed joining room")
 	}
 	c.medias.HideScreen()
-	if !pinPrompt {
+	if !answerFirst {
 		c.log().Infow("Waiting for track subscription(s)")
 		// For dispatches without pin, we first wait for LK participant to become available,
 		// and also for at least one track subscription. In the meantime we keep ringing.
@@ -1297,7 +1302,7 @@ func (c *inboundCall) waitSubscribe(ctx context.Context, timeout time.Duration) 
 
 const pinRetryDelay = 3 * time.Second
 
-func (c *inboundCall) pinPrompt(ctx context.Context, trunkID string) (disp CallDispatch, _ bool, _ error) {
+func (c *inboundCall) pinPrompt(ctx context.Context, req *sip.Request, trunkID string) (disp CallDispatch, _ bool, _ error) {
 	ctx, span := Tracer.Start(ctx, "sip.inbound.pinPrompt")
 	defer span.End()
 	c.log().Infow("Requesting Pin for SIP call")
@@ -1369,7 +1374,11 @@ func (c *inboundCall) pinPrompt(ctx context.Context, trunkID string) (disp CallD
 
 			noPin := pin == ""
 			c.log().Infow("Checking Pin for SIP call", "pinLength", len(pin), "noPin", noPin, "attempt", attempt)
-			c.s.meet.preCreateDispatchRule(ctx, c.log(), pin)
+			lobbyRequired, err := c.meetJoin(ctx, pin)
+			if err != nil {
+				c.close(ctx, callDropped, stats.ServerError("lobby-unavailable"))
+				return disp, false, psrpc.NewErrorf(psrpc.Unavailable, "meet lobby unavailable")
+			}
 			disp = c.s.handler.DispatchCall(ctx, &CallInfo{
 				TrunkID: trunkID,
 				Call:    c.call,
@@ -1393,6 +1402,10 @@ func (c *inboundCall) pinPrompt(ctx context.Context, trunkID string) (disp CallD
 			}
 			if disp.Result == DispatchAccept && disp.Room.RoomName != "" {
 				accepted = true
+				if lobbyRequired {
+					ok, err := c.lobbyWait(ctx, req, scr, pin, &disp)
+					return disp, ok, err
+				}
 				c.medias.ShowScreen(scr.connecting())
 				c.playAudio(ctx, c.s.res.roomJoinFd)
 				return disp, true, nil

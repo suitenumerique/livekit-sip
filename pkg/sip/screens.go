@@ -18,6 +18,7 @@ import (
 	"golang.org/x/text/message"
 
 	"github.com/livekit/sip/pkg/i18n"
+	"github.com/livekit/sip/pkg/sip/lobby"
 	lkc "github.com/livekit/sip/pkg/sip/pipeline/elements/livekitcompositor"
 )
 
@@ -116,4 +117,18 @@ func (s promptScreens) noAnswer() lkc.Screen {
 		Body:   s.p.Sprintf("You can send the request again, or hang up."),
 		Footer: []lkc.ScreenHint{{Key: "1", Label: s.p.Sprintf("Send the request again")}},
 	}
+}
+
+func (s promptScreens) lobby(v lobby.View) lkc.Screen {
+	switch v {
+	case lobby.ViewNoAdmin:
+		return s.noAdmin()
+	case lobby.ViewAccepted:
+		return s.accepted()
+	case lobby.ViewDenied:
+		return s.denied()
+	case lobby.ViewNoAnswer:
+		return s.noAnswer()
+	}
+	return s.waiting()
 }

@@ -102,6 +102,11 @@ type MeetConfig struct {
 	CancelEntryURL  string        `yaml:"cancel_entry_url"`
 	AuthToken       string        `yaml:"auth_token"`
 	Timeout         time.Duration `yaml:"timeout"`
+
+	LobbyEnabled      bool          `yaml:"lobby_enabled"`
+	LobbyPollInterval time.Duration `yaml:"lobby_poll_interval"`
+	LobbyTimeout      time.Duration `yaml:"lobby_timeout"`
+	LobbyRetryWindow  time.Duration `yaml:"lobby_retry_window"`
 }
 
 type Config struct {
@@ -288,6 +293,15 @@ func (c *Config) Init() error {
 
 	if c.Meet.Timeout <= 0 {
 		c.Meet.Timeout = 5 * time.Second
+	}
+	if c.Meet.LobbyPollInterval <= 0 {
+		c.Meet.LobbyPollInterval = 2 * time.Second
+	}
+	if c.Meet.LobbyTimeout <= 0 {
+		c.Meet.LobbyTimeout = 5 * time.Minute
+	}
+	if c.Meet.LobbyRetryWindow <= 0 {
+		c.Meet.LobbyRetryWindow = 30 * time.Second
 	}
 
 	if err := c.InitLogger(); err != nil {
