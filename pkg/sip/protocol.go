@@ -213,7 +213,7 @@ func sendAndACK(ctx context.Context, c Signaling, req *sip.Request) {
 	if err != nil {
 		return
 	}
-	if r.StatusCode == 200 {
+	if r.StatusCode == 200 && req.Method == sip.INVITE {
 		_ = c.WriteRequest(sip.NewAckRequest(req, r, nil))
 	}
 }

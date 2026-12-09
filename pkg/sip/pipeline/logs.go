@@ -209,6 +209,13 @@ func gstLogFunc(
 	})
 }
 
+func gstLogLevel(cat, msg string, level gst.DebugLevel) gst.DebugLevel {
+	if level == gst.LevelError && cat == "rtpsession" && msg == "generated empty RTCP messages for all the sources" {
+		return gst.LevelWarning
+	}
+	return level
+}
+
 func gstLogPrint(data *gstLogValue) {
 	log := gstLogger.WithComponent(data.cat).WithValues("sipCallID", data.sipCallID, "loc", data.loc)
 	if data.objectName != "" {
@@ -233,7 +240,7 @@ func gstLogPrint(data *gstLogValue) {
 		log = log.WithValues("count", count+1)
 	}
 
-	switch data.level {
+	switch gstLogLevel(data.cat, data.msg, data.level) {
 	case gst.LevelError:
 		log.Errorw(data.msg, nil)
 	case gst.LevelWarning:

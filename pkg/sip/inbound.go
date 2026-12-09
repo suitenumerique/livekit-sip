@@ -1170,7 +1170,9 @@ func (c *inboundCall) waitForCallEnd(ctx context.Context, ackReceived <-chan str
 			ackReceived = nil
 		case <-ackTimeout:
 			// Only warn, the other side still thinks the call is active, media may be flowing.
-			c.log().Warnw("Call accepted, but no ACK received", errNoACK)
+			if !c.cc.GotACK() {
+				c.log().Warnw("Call accepted, but no ACK received", errNoACK)
+			}
 		case <-c.cc.callTimeout.C:
 			c.mediaTimeout(ctx)
 		}

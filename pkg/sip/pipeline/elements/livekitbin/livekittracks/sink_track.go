@@ -290,7 +290,7 @@ func (s *SinkTrack) publish(self *base.GstBaseSink) {
 	backupTrack := s.backupTrack.Load()
 	name := s.opts.Name
 	time.AfterFunc(10*time.Second, func() {
-		if s.pub.Load() == nil {
+		if s.pub.Load() != pub {
 			return
 		}
 		bound := track != nil && track.IsBound()
