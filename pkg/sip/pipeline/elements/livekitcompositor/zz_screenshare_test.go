@@ -228,3 +228,73 @@ func TestScreenshare_SparsePresenterIsRepeated(t *testing.T) {
 	pipeline = nil
 	_, _ = compositor, pipeline
 }
+
+func keepOneFrameIn(p *cameraParticipant, every int) {
+	seen := 0
+	p.Src.GetStaticPad("src").AddProbe(gst.PadProbeTypeBuffer, func(_ *gst.Pad, _ *gst.PadProbeInfo) gst.PadProbeReturn {
+		seen++
+		if seen%every != 1 {
+			return gst.PadProbeDrop
+		}
+		return gst.PadProbeOK
+	})
+}
+
+func TestScreenshare_StaticLatestPresenterKeepsTheOutput(t *testing.T) {
+	defer testutils.AssertNoLeaks(t)
+	stop := runMainLoop(t)
+	defer stop()
+
+	pipeline, compositor := newPipeline(t, "test-screenshare-static-latest")
+	bob := attachScreensharePresenter(t, pipeline, compositor, "bob", 3061, 2)
+	sink := newFakeSink(t, pipeline)
+	linkCompositorScreenshareOut(t, compositor, sink.Convert)
+	out := watchScreenshareOutput(t, compositor)
+
+	if err := pipeline.SetState(gst.StatePlaying); err != nil {
+		t.Fatalf("failed to set PLAYING: %v", err)
+	}
+	time.Sleep(time.Second)
+	if luma := out.luma.Load(); luma < 80 {
+		t.Fatalf("output does not show the first presenter: luma=%d", luma)
+	}
+
+	// One frame every 3 s: a static shared screen.
+	alice := attachScreensharePresenter(t, pipeline, compositor, "alice", 3062, 1)
+	keepOneFrameIn(alice, 45)
+	time.Sleep(500 * time.Millisecond)
+
+	olderShown := 0
+	for range 60 {
+		time.Sleep(100 * time.Millisecond)
+		if out.luma.Load() >= 80 {
+			olderShown++
+		}
+	}
+	if olderShown > 0 {
+		t.Fatalf("the older presenter came back in %d of 60 samples while the latest one was still published", olderShown)
+	}
+
+	alice.release(compositor)
+	deadline := time.Now().Add(time.Second)
+	for out.luma.Load() < 80 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the older presenter did not come back within 1 s of the latest one leaving: luma=%d", out.luma.Load())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n := compositorElementCount(t, compositor, "videotestsrc"); n != 0 {
+		t.Fatalf("end of screenshare message shown although a presenter remains (%d sources)", n)
+	}
+
+	bob.release(compositor)
+	if err := pipeline.SetState(gst.StateNull); err != nil {
+		t.Fatalf("failed to set NULL: %v", err)
+	}
+	alice.cleanup()
+	bob.cleanup()
+	sink.cleanup()
+	compositor = nil
+	pipeline = nil
+	_, _ = compositor, pipeline
+}

@@ -87,7 +87,7 @@ func (e *LivekitCompositor) initScreenshare(self *gst.Bin) error {
 
 	var err error
 	e.LivekitCompositorScreenshare.FallbackSwitch, err = gst.NewElementWithProperties("fallbackswitch", map[string]interface{}{
-		"immediate-fallback": true,
+		"auto-switch": false,
 	})
 	if err != nil {
 		return err
@@ -206,6 +206,7 @@ func (e *LivekitCompositor) requestNewScreenshareSinkPad(self *gst.Bin, templ *g
 		self.Log(CAT, gst.LevelWarning, fmt.Sprintf("Failed to set priority property on new screenshare sink pad\nerr=%v", err))
 	}
 	dropBlankFrames(sink, ss.state)
+	followLatestPresenter(sink)
 
 	gpad := gst.NewGhostPadFromTemplate(name, sink, templ)
 	if gpad == nil {
@@ -289,7 +290,11 @@ func (e *LivekitCompositor) releaseScreenshareSinkPad(self *gst.Bin, gpad *gst.G
 		return
 	}
 
-	e.LivekitCompositorScreenshare.FallbackSwitch.ReleaseRequestPad(target)
+	ss := e.LivekitCompositorScreenshare
+	ss.FallbackSwitch.ReleaseRequestPad(target)
+	if active := activePad(ss.FallbackSwitch); active != nil && active.GetName() == target.GetName() {
+		e.scheduleReturnToLatestPresenter(self, target.GetName())
+	}
 	if !self.RemovePad(gpad.Pad) {
 		self.Log(CAT, gst.LevelWarning, "Failed to remove ghost pad for screenshare sink from bin")
 		return
@@ -348,6 +353,39 @@ func (e *LivekitCompositor) scheduleScreenshareCleanup(self *gst.Bin) {
 			CAT.Log(gst.LevelError, fmt.Sprintf("Failed to schedule screenshare cleanup\nerr=%v", err))
 		}
 	})
+}
+
+func (e *LivekitCompositor) scheduleReturnToLatestPresenter(self *gst.Bin, released string) {
+	st := e.LivekitCompositorScreenshare.state
+	wself := glib.WeakRefInit(self)
+	we := weak.Make(e)
+	if _, err := glib.IdleAdd(func() {
+		self := gst.ToGstBin(wself.Get())
+		e := we.Value()
+		if self == nil || self.Instance() == nil || e == nil {
+			return
+		}
+		e.mu.Lock()
+		ss := e.LivekitCompositorScreenshare
+		e.mu.Unlock()
+		if ss == nil || ss.state != st {
+			return
+		}
+		if active := activePad(ss.FallbackSwitch); active == nil || active.GetName() != released {
+			return
+		}
+		latest := ss.latestPresenterPad()
+		if latest == nil {
+			return
+		}
+		if err := ss.FallbackSwitch.SetProperty("active-pad", latest); err != nil {
+			self.Log(CAT, gst.LevelWarning, fmt.Sprintf("Failed to return to the latest screenshare presenter\npad=%s\nerr=%v", latest.GetName(), err))
+			return
+		}
+		self.Log(CAT, gst.LevelInfo, fmt.Sprintf("Returned to the latest screenshare presenter\npad=%s", latest.GetName()))
+	}); err != nil {
+		CAT.Log(gst.LevelError, fmt.Sprintf("Failed to schedule the return to the latest screenshare presenter\nerr=%v", err))
+	}
 }
 
 func (e *LivekitCompositor) applyScreenshareLayout(self *gst.Bin, layout []string) {}
@@ -421,6 +459,52 @@ func presenterActive(fallbackSwitch *gst.Element) bool {
 	p, err := pad.GetProperty("priority")
 	priority, ok := p.(uint)
 	return err == nil && ok && priority != screenshareMessagePriority
+}
+
+func padPriority(pad *gst.Pad) uint {
+	v, err := pad.GetProperty("priority")
+	priority, ok := v.(uint)
+	if err != nil || !ok {
+		return screenshareMessagePriority
+	}
+	return priority
+}
+
+func (ss *LivekitCompositorScreenshare) latestPresenterPad() *gst.Pad {
+	presenters, err := ss.presenterPads()
+	if err != nil {
+		return nil
+	}
+	var latest *gst.Pad
+	for _, pad := range presenters {
+		if latest == nil || padPriority(pad) < padPriority(latest) {
+			latest = pad
+		}
+	}
+	return latest
+}
+
+func followLatestPresenter(sink *gst.Pad) {
+	sink.AddProbe(gst.PadProbeTypeBuffer|gst.PadProbeTypeBufferList, func(pad *gst.Pad, _ *gst.PadProbeInfo) gst.PadProbeReturn {
+		fallbackSwitch := pad.GetParentElement()
+		if fallbackSwitch == nil {
+			return gst.PadProbeOK
+		}
+		active := activePad(fallbackSwitch)
+		if active != nil && active.GetName() == pad.GetName() {
+			return gst.PadProbeOK
+		}
+		// Frames of a presenter older than the active one never reach the switch.
+		if active != nil && padPriority(pad) >= padPriority(active) {
+			return gst.PadProbeDrop
+		}
+		if err := fallbackSwitch.SetProperty("active-pad", pad); err != nil {
+			CAT.Log(gst.LevelWarning, fmt.Sprintf("Failed to switch to the latest screenshare presenter\nerr=%v", err), pad.Object)
+			return gst.PadProbeDrop
+		}
+		CAT.Log(gst.LevelInfo, "Switched to the latest screenshare presenter", pad.Object)
+		return gst.PadProbeOK
+	})
 }
 
 // dropBlankFrames drops the SFU black keyframes, and their caps, on a
@@ -542,6 +626,9 @@ func (e *LivekitCompositor) showScreenshareMessage(self *gst.Bin) {
 		ss.FallbackSwitch.ReleaseRequestPad(m.pad)
 		_ = self.RemoveMany(chain...)
 		return
+	}
+	if err := ss.FallbackSwitch.SetProperty("active-pad", m.pad); err != nil {
+		self.Log(CAT, gst.LevelWarning, fmt.Sprintf("Failed to activate end of screenshare message pad\nerr=%v", err))
 	}
 	ss.message = m
 	ss.state.message.Store(true)
