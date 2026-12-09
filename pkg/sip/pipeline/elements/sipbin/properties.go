@@ -300,9 +300,7 @@ func (e *SipBin) GetProperty(instance *glib.Object, id uint) *glib.Value {
 		}
 		return value
 	case "transaction-pending":
-		pending, unlock := e.transaction.GetPending()
-		defer unlock()
-		value, err := glib.GValue(int(pending))
+		value, err := glib.GValue(int(e.transaction.Pending()))
 		if err != nil {
 			self.Log(CAT, gst.LevelError, fmt.Sprintf("Error getting transaction-pending property value\nerr=%v", err))
 			return nil

@@ -3,6 +3,7 @@ package sipbin
 import (
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -22,7 +23,7 @@ const (
 func NewSipTransaction() *SipTransaction {
 	t := &SipTransaction{}
 	t.cond = sync.NewCond(&t.mu)
-	t.pending = TransactionPendingKindNone
+	t.pending.Store(int32(TransactionPendingKindNone))
 	return t
 }
 
@@ -30,7 +31,7 @@ type SipTransaction struct {
 	mu      sync.Mutex
 	cond    *sync.Cond
 	active  bool
-	pending TransactionPendingKind
+	pending atomic.Int32
 	closed  bool
 }
 
@@ -72,9 +73,9 @@ func (t *SipTransaction) waitReady(deadline time.Time) (unlock func(), err error
 		}
 	}
 	t.active = true
-	t.pending = TransactionPendingKindNone
+	t.pending.Store(int32(TransactionPendingKindNone))
 	return func() {
-		if t.pending == TransactionPendingKindNone {
+		if t.Pending() == TransactionPendingKindNone {
 			t.active = false
 			t.cond.Broadcast()
 		}
@@ -84,21 +85,25 @@ func (t *SipTransaction) waitReady(deadline time.Time) (unlock func(), err error
 
 func (t *SipTransaction) SetPending(kind TransactionPendingKind) {
 	// do we need to handle ack timeout here?
-	t.pending = kind
+	t.pending.Store(int32(kind))
+}
+
+func (t *SipTransaction) Pending() TransactionPendingKind {
+	return TransactionPendingKind(t.pending.Load())
 }
 
 func (t *SipTransaction) Ack(kind TransactionPendingKind) (unlock func(), err error) {
 	t.mu.Lock()
 
-	if t.pending != kind {
+	if pending := t.Pending(); pending != kind {
 		t.mu.Unlock()
-		return nil, fmt.Errorf("transaction pending kind mismatch: got %v, expected %v", t.pending, kind)
+		return nil, fmt.Errorf("transaction pending kind mismatch: got %v, expected %v", pending, kind)
 	}
 
 	t.active = true
-	t.pending = TransactionPendingKindNone
+	t.pending.Store(int32(TransactionPendingKindNone))
 	return func() {
-		if t.pending == TransactionPendingKindNone {
+		if t.Pending() == TransactionPendingKindNone {
 			t.active = false
 			t.cond.Broadcast()
 		}
@@ -111,21 +116,13 @@ func (t *SipTransaction) Ack(kind TransactionPendingKind) (unlock func(), err er
 func (t *SipTransaction) TakeOverIfPending(kind TransactionPendingKind) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.closed || t.pending != kind {
+	if t.closed || t.Pending() != kind {
 		return false
 	}
 	t.active = false
-	t.pending = TransactionPendingKindNone
+	t.pending.Store(int32(TransactionPendingKindNone))
 	t.cond.Broadcast()
 	return true
-}
-
-func (t *SipTransaction) GetPending() (pending TransactionPendingKind, unlock func()) {
-	t.mu.Lock()
-	pending = t.pending
-	return pending, func() {
-		t.mu.Unlock()
-	}
 }
 
 func (t *SipTransaction) Close() {
