@@ -32,9 +32,11 @@ type rtpStallKey struct {
 }
 
 type rtpStallState struct {
-	received uint64
-	sr       uint32
-	since    time.Time
+	received  uint64
+	sr        uint32
+	since     time.Time
+	srAtSince uint32
+	reported  bool
 }
 
 type rtpStallEvent struct {
@@ -83,20 +85,31 @@ func (s *rtpStall) observe(stats *pipeline.CallStats, now time.Time) []rtpStallE
 			cur := rtpStallState{received: src.PacketsReceived, sr: src.SRPacketCount}
 			prev, known := s.sources[key]
 			if known {
-				cur.since = prev.since
 				srDelta := src.SRPacketCount - prev.sr
 				ev := rtpStallEvent{Kind: sess.kind, Session: sess.session, Source: src, Rx: sess.stats.Rx, SRDelta: srDelta}
 				switch {
 				case src.PacketsReceived != prev.received:
-					if !prev.since.IsZero() {
+					if prev.reported {
 						ev.Resumed = true
 						ev.Duration = now.Sub(prev.since)
 						events = append(events, ev)
 					}
-					cur.since = time.Time{}
-				case prev.since.IsZero() && srDelta >= rtpStallMinSRPackets && srDelta < 1<<31:
-					cur.since = now
-					events = append(events, ev)
+				case prev.since.IsZero():
+					if srAdvanced(srDelta) {
+						cur.since, cur.srAtSince = now, src.SRPacketCount
+					}
+				case prev.reported:
+					cur.since, cur.srAtSince, cur.reported = prev.since, prev.srAtSince, true
+				default:
+					// Reported only when the sender reports advance again after the first jump.
+					cur.since, cur.srAtSince = prev.since, prev.srAtSince
+					switch sinceSuspected := src.SRPacketCount - prev.srAtSince; {
+					case srAdvanced(sinceSuspected):
+						cur.reported = true
+						events = append(events, ev)
+					case sinceSuspected >= 1<<31:
+						cur.since = time.Time{}
+					}
 				}
 			}
 			next[key] = cur
@@ -104,4 +117,8 @@ func (s *rtpStall) observe(stats *pipeline.CallStats, now time.Time) []rtpStallE
 	}
 	s.sources = next
 	return events
+}
+
+func srAdvanced(delta uint32) bool {
+	return delta >= rtpStallMinSRPackets && delta < 1<<31
 }
