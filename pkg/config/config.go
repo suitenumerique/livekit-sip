@@ -97,9 +97,11 @@ type PublishCodecConfig struct {
 }
 
 type MeetConfig struct {
-	JoinURL   string        `yaml:"join_url"` // empty disables the pre-join call
-	AuthToken string        `yaml:"auth_token"`
-	Timeout   time.Duration `yaml:"timeout"`
+	JoinURL         string        `yaml:"join_url"` // empty disables the pre-join call
+	RequestEntryURL string        `yaml:"request_entry_url"`
+	CancelEntryURL  string        `yaml:"cancel_entry_url"`
+	AuthToken       string        `yaml:"auth_token"`
+	Timeout         time.Duration `yaml:"timeout"`
 }
 
 type Config struct {
