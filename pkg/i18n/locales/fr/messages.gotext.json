@@ -98,6 +98,56 @@
             ]
         },
         {
+            "id": "Waiting for approval",
+            "message": "Waiting for approval",
+            "translation": "En attente d’acceptation"
+        },
+        {
+            "id": "You will join the meeting as soon as someone accepts your request. Hang up to cancel the request.",
+            "message": "You will join the meeting as soon as someone accepts your request. Hang up to cancel the request.",
+            "translation": "Vous entrerez dans la réunion dès qu’une personne aura accepté votre demande. Raccrochez pour annuler la demande."
+        },
+        {
+            "id": "Waiting for the organiser",
+            "message": "Waiting for the organiser",
+            "translation": "En attente de l’organisateur"
+        },
+        {
+            "id": "Request accepted",
+            "message": "Request accepted",
+            "translation": "Demande acceptée"
+        },
+        {
+            "id": "You will join the meeting in a few seconds.",
+            "message": "You will join the meeting in a few seconds.",
+            "translation": "Vous allez rejoindre la réunion d’ici quelques secondes."
+        },
+        {
+            "id": "Request declined",
+            "message": "Request declined",
+            "translation": "Demande refusée"
+        },
+        {
+            "id": "Your request to join has been declined. The call will end.",
+            "message": "Your request to join has been declined. The call will end.",
+            "translation": "Votre demande de participation a été refusée. L’appel va se terminer."
+        },
+        {
+            "id": "No answer",
+            "message": "No answer",
+            "translation": "Aucune réponse"
+        },
+        {
+            "id": "You can send the request again, or hang up.",
+            "message": "You can send the request again, or hang up.",
+            "translation": "Vous pouvez renvoyer la demande, ou raccrocher."
+        },
+        {
+            "id": "Send the request again",
+            "message": "Send the request again",
+            "translation": "Renvoyer la demande"
+        },
+        {
             "id": "Waiting for participants",
             "message": "Waiting for participants",
             "translation": "En attente de participants"

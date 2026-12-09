@@ -32,6 +32,8 @@ type ScreenTone int
 const (
 	ToneAccent ScreenTone = iota
 	ToneError
+	ToneWaiting
+	ToneSuccess
 )
 
 type ScreenIcon string
@@ -41,6 +43,11 @@ const (
 	IconClock          ScreenIcon = "clock"
 	IconPeople         ScreenIcon = "people"
 	IconScreenShareOff ScreenIcon = "screen-share-off"
+	IconUserPlus       ScreenIcon = "user-plus"
+	IconUserSearch     ScreenIcon = "user-search"
+	IconUserCheck      ScreenIcon = "user-check"
+	IconUserX          ScreenIcon = "user-x"
+	IconUser           ScreenIcon = "user"
 )
 
 type ScreenHint struct {

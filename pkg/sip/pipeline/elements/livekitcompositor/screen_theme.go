@@ -32,6 +32,8 @@ var (
 	screenTertiary     = hexRGB(0xB2B9C7)
 	screenBrand        = hexRGB(0xA2B6FF)
 	screenError        = hexRGB(0xFF9F99)
+	screenWaiting      = hexRGB(0xFDA54F)
+	screenSuccess      = hexRGB(0x85C6A7)
 	screenErrorInk     = hexRGB(0xFFEDEB)
 	screenDisabled     = hexRGB(0x555E74)
 	screenKeyFill      = hexRGB(0x2B303D)
@@ -102,15 +104,25 @@ type screenGradient struct {
 }
 
 func (t ScreenTone) gradient() screenGradient {
-	if t == ToneError {
+	switch t {
+	case ToneError:
 		return screenGradient{49.0573, 0.15616, 1.1174, 0x2E1B21, 6.5}
+	case ToneWaiting:
+		return screenGradient{49.0573, 0.15616, 1.1174, 0x251E1C, 10.1}
+	case ToneSuccess:
+		return screenGradient{49.0573, 0.15616, 1.1174, 0x182228, 11.2}
 	}
 	return screenGradient{26.5757, 0.2159, 1.0984, 0x1B2033, 10.4}
 }
 
 func (t ScreenTone) color() rgb {
-	if t == ToneError {
+	switch t {
+	case ToneError:
 		return screenError
+	case ToneWaiting:
+		return screenWaiting
+	case ToneSuccess:
+		return screenSuccess
 	}
 	return screenBrand
 }

@@ -142,6 +142,8 @@ func TestScreen_BackgroundKeepsOneTint(t *testing.T) {
 	for _, s := range []*Screen{
 		allScreens()["etape-10"],
 		allScreens()["etape-5"],
+		lobbyScreens()["etape-6a"],
+		lobbyScreens()["etape-7"],
 	} {
 		surf := renderTestScreen(t, s, 1280, 720).surface
 		tint := s.Tone.gradient().tint
@@ -166,6 +168,8 @@ func TestScreen_BackgroundIsDithered(t *testing.T) {
 	for _, s := range []*Screen{
 		allScreens()["etape-10"],
 		allScreens()["etape-5"],
+		lobbyScreens()["etape-6a"],
+		lobbyScreens()["etape-7"],
 	} {
 		surf := renderTestScreen(t, s, 1280, 720).surface
 		mixed, blocks, last := 0, 0, 0

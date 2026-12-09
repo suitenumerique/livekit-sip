@@ -65,3 +65,52 @@ func TestPromptScreens_English(t *testing.T) {
 	require.Equal(t, "Enter the meeting code, then #", scr.codeEntry("").Title)
 	require.Equal(t, "Attempt: 3/3. The call will end.", scr.codeRejected("", 3).Body)
 }
+
+func TestPromptScreens_Lobby(t *testing.T) {
+	scr := newPromptScreens("fr", 10, 3)
+	body := "Vous entrerez dans la réunion dès qu’une personne aura accepté votre demande. Raccrochez pour annuler la demande."
+
+	waiting := scr.waiting()
+	require.Equal(t, lkc.ToneWaiting, waiting.Tone)
+	require.Equal(t, lkc.IconUserPlus, waiting.Icon)
+	require.Equal(t, "En attente d’acceptation", waiting.Title)
+	require.Equal(t, body, waiting.Body)
+	require.Empty(t, waiting.Eyebrow)
+	require.Empty(t, waiting.Footer)
+
+	noAdmin := scr.noAdmin()
+	require.Equal(t, lkc.ToneWaiting, noAdmin.Tone)
+	require.Equal(t, lkc.IconUserSearch, noAdmin.Icon)
+	require.Equal(t, "En attente de l’organisateur", noAdmin.Title)
+	require.Equal(t, body, noAdmin.Body)
+
+	accepted := scr.accepted()
+	require.Equal(t, lkc.ToneSuccess, accepted.Tone)
+	require.Equal(t, lkc.IconUserCheck, accepted.Icon)
+	require.Equal(t, "Demande acceptée", accepted.Title)
+	require.Equal(t, "Vous allez rejoindre la réunion d’ici quelques secondes.", accepted.Body)
+
+	denied := scr.denied()
+	require.Equal(t, lkc.ToneError, denied.Tone)
+	require.Equal(t, lkc.IconUserX, denied.Icon)
+	require.Equal(t, "Demande refusée", denied.Title)
+	require.Equal(t, "Votre demande de participation a été refusée. L’appel va se terminer.", denied.Body)
+	require.Empty(t, denied.Footer)
+
+	noAnswer := scr.noAnswer()
+	require.Equal(t, lkc.ToneAccent, noAnswer.Tone)
+	require.Equal(t, lkc.IconUser, noAnswer.Icon)
+	require.Equal(t, "Aucune réponse", noAnswer.Title)
+	require.Equal(t, "Vous pouvez renvoyer la demande, ou raccrocher.", noAnswer.Body)
+	require.Equal(t, []lkc.ScreenHint{{Key: "1", Label: "Renvoyer la demande"}}, noAnswer.Footer)
+}
+
+func TestPromptScreens_LobbyEnglish(t *testing.T) {
+	scr := newPromptScreens("en", 10, 3)
+	require.Equal(t, "Waiting for approval", scr.waiting().Title)
+	require.Equal(t, "Waiting for the organiser", scr.noAdmin().Title)
+	require.Equal(t, "Request accepted", scr.accepted().Title)
+	require.Equal(t, "Request declined", scr.denied().Title)
+	require.Equal(t, "No answer", scr.noAnswer().Title)
+	require.Equal(t, "Send the request again", scr.noAnswer().Footer[0].Label)
+}

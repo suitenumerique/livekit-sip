@@ -72,3 +72,48 @@ func (s promptScreens) timedOut(seconds int) lkc.Screen {
 		Body:  s.p.Sprintf("No key pressed for %d seconds, the call will end.", seconds),
 	}
 }
+
+func (s promptScreens) waiting() lkc.Screen {
+	return lkc.Screen{
+		Tone:  lkc.ToneWaiting,
+		Icon:  lkc.IconUserPlus,
+		Title: s.p.Sprintf("Waiting for approval"),
+		Body:  s.p.Sprintf("You will join the meeting as soon as someone accepts your request. Hang up to cancel the request."),
+	}
+}
+
+func (s promptScreens) noAdmin() lkc.Screen {
+	return lkc.Screen{
+		Tone:  lkc.ToneWaiting,
+		Icon:  lkc.IconUserSearch,
+		Title: s.p.Sprintf("Waiting for the organiser"),
+		Body:  s.p.Sprintf("You will join the meeting as soon as someone accepts your request. Hang up to cancel the request."),
+	}
+}
+
+func (s promptScreens) accepted() lkc.Screen {
+	return lkc.Screen{
+		Tone:  lkc.ToneSuccess,
+		Icon:  lkc.IconUserCheck,
+		Title: s.p.Sprintf("Request accepted"),
+		Body:  s.p.Sprintf("You will join the meeting in a few seconds."),
+	}
+}
+
+func (s promptScreens) denied() lkc.Screen {
+	return lkc.Screen{
+		Tone:  lkc.ToneError,
+		Icon:  lkc.IconUserX,
+		Title: s.p.Sprintf("Request declined"),
+		Body:  s.p.Sprintf("Your request to join has been declined. The call will end."),
+	}
+}
+
+func (s promptScreens) noAnswer() lkc.Screen {
+	return lkc.Screen{
+		Icon:   lkc.IconUser,
+		Title:  s.p.Sprintf("No answer"),
+		Body:   s.p.Sprintf("You can send the request again, or hang up."),
+		Footer: []lkc.ScreenHint{{Key: "1", Label: s.p.Sprintf("Send the request again")}},
+	}
+}
