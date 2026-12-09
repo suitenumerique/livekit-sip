@@ -34,6 +34,7 @@ type mediaRes struct {
 	roomJoinFd int
 	wrongPinFd int
 	timeoutFd  int
+	micMutedFd int
 
 	waitingFd  int
 	noAdminFd  int
@@ -83,6 +84,24 @@ func (s *Server) initMediaRes(conf *config.Config) {
 			panic(fmt.Errorf("failed to memfd %s audio file: %w", m.name, err))
 		}
 	}
+	s.res.micMutedFd = s.optionalPrompt(lang, "mic_muted")
+}
+
+func (s *Server) optionalPrompt(lang, name string) int {
+	data, err := res.Lang.ReadFile(fmt.Sprintf("lang/%s/%s.flac", lang, name))
+	if err != nil {
+		data, err = res.Lang.ReadFile(fmt.Sprintf("lang/en/%s.flac", name))
+	}
+	if err != nil {
+		s.log.Warnw("Audio prompt not found", err, "name", name, "lang", lang)
+		return -1
+	}
+	fd, err := res.MemfdFromBytes(name, data)
+	if err != nil {
+		s.log.Warnw("Cannot load audio prompt", err, "name", name)
+		return -1
+	}
+	return fd
 }
 
 func (r *mediaRes) lobbyFd(p lobby.Prompt) int {

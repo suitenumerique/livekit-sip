@@ -15,13 +15,17 @@
 package sip
 
 import (
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/livekit/media-sdk/dtmf"
 	"github.com/livekit/protocol/logger"
 	"github.com/stretchr/testify/require"
 
 	"github.com/livekit/sip/pkg/config"
+	"github.com/livekit/sip/pkg/sip/meeting"
+	"github.com/livekit/sip/res"
 )
 
 func newMeetingTestCall() *inboundCall {
@@ -49,4 +53,62 @@ func TestHandleDTMF_KeysStayInTheMeeting(t *testing.T) {
 	}
 	require.Empty(t, c.dtmf)
 	c.mic.toggle()
+}
+
+func newPromptTestCall(fd int) (*inboundCall, chan int, chan struct{}) {
+	c := newMeetingTestCall()
+	c.s.res.micMutedFd = fd
+	played := make(chan int, 10)
+	release := make(chan struct{})
+	c.mic.play = func(fd int) {
+		played <- fd
+		<-release
+	}
+	return c, played, release
+}
+
+func TestMicControl_PromptOncePerRemoteMute(t *testing.T) {
+	c, played, release := newPromptTestCall(42)
+	close(release)
+	remote := meeting.MicState{Muted: true, Remote: true, Allowed: true}
+	c.mic.update(remote)
+	require.Equal(t, 42, <-played)
+	require.Eventually(t, func() bool { return !c.mic.prompting.Load() }, time.Second, 10*time.Millisecond)
+	c.mic.update(remote)
+	c.mic.update(meeting.MicState{Muted: true, Allowed: true})
+	require.Never(t, func() bool { return len(played) > 0 }, 100*time.Millisecond, 10*time.Millisecond)
+	c.mic.update(meeting.MicState{Allowed: true})
+	c.mic.update(remote)
+	require.Equal(t, 42, <-played)
+}
+
+func TestMicControl_PromptsDoNotOverlap(t *testing.T) {
+	c, played, release := newPromptTestCall(42)
+	remote := meeting.MicState{Muted: true, Remote: true, Allowed: true}
+	c.mic.update(remote)
+	<-played
+	c.mic.update(meeting.MicState{Allowed: true})
+	c.mic.update(remote)
+	require.Never(t, func() bool { return len(played) > 0 }, 100*time.Millisecond, 10*time.Millisecond)
+	close(release)
+}
+
+func TestMicControl_NoPromptWithoutTheFile(t *testing.T) {
+	c, played, release := newPromptTestCall(-1)
+	close(release)
+	c.mic.update(meeting.MicState{Muted: true, Remote: true, Allowed: true})
+	require.Equal(t, meeting.MicState{Muted: true, Remote: true, Allowed: true}, c.mic.state.State())
+	require.Never(t, func() bool { return len(played) > 0 }, 100*time.Millisecond, 10*time.Millisecond)
+}
+
+func TestOptionalPrompt(t *testing.T) {
+	s := &Server{log: logger.GetLogger()}
+	require.Equal(t, -1, s.optionalPrompt("fr", "no_such_prompt"))
+	fd := s.optionalPrompt("xx", "timeout")
+	require.Greater(t, fd, 0)
+	require.NoError(t, syscall.Close(fd))
+	for _, lang := range []string{"fr", "en"} {
+		_, err := res.Lang.ReadFile("lang/" + lang + "/mic_muted.flac")
+		require.NoError(t, err, lang)
+	}
 }

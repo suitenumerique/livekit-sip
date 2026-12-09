@@ -16,6 +16,7 @@ package sip
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"github.com/livekit/media-sdk/dtmf"
 
@@ -23,13 +24,17 @@ import (
 )
 
 type micControl struct {
-	c        *inboundCall
-	state    *meeting.MicTracker
-	toggleMu sync.Mutex
+	c         *inboundCall
+	state     *meeting.MicTracker
+	toggleMu  sync.Mutex
+	prompting atomic.Bool
+	play      func(fd int)
 }
 
 func newMicControl(c *inboundCall) *micControl {
-	return &micControl{c: c, state: meeting.NewMicTracker()}
+	m := &micControl{c: c, state: meeting.NewMicTracker()}
+	m.play = func(fd int) { c.playAudio(c.ctx, fd) }
+	return m
 }
 
 func (c *inboundCall) meetingKey(tone dtmf.Event) {
@@ -51,5 +56,17 @@ func (m *micControl) toggle() {
 func (m *micControl) update(st meeting.MicState) {
 	if m.state.Update(st) {
 		m.c.log().Infow("Microphone muted remotely")
+		m.playMutedPrompt()
 	}
+}
+
+func (m *micControl) playMutedPrompt() {
+	fd := m.c.s.res.micMutedFd
+	if fd <= 0 || !m.prompting.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer m.prompting.Store(false)
+		m.play(fd)
+	}()
 }
