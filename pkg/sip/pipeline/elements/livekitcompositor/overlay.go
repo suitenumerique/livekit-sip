@@ -4,6 +4,7 @@ import (
 	"embed"
 	"fmt"
 	"hash/fnv"
+	"image"
 	"math"
 	"strings"
 	"time"
@@ -25,9 +26,10 @@ const (
 	muteIconSize                 = 20.0
 	muteIconBgPad                = 4.0
 	muteIconBoxSize              = muteIconSize + 2*muteIconBgPad // outer red rounded-rect size
-	bgColorR, bgColorG, bgColorB = 0.085327, 0.084778, 0.11987
 	fgColorR, fgColorG, fgColorB = 0.84082, 0.13257, 0.13586
 )
+
+var mosaicBackground = hexRGB(0x181B24)
 
 var muteIconSurface *cairo.Surface
 
@@ -73,6 +75,8 @@ type overlayCache struct {
 	nTracks          int
 	ParticipantCount int
 	screen           *Screen
+	background       []image.Rectangle
+	borders          []image.Rectangle
 }
 
 type participantOverlayInfo struct {
@@ -82,6 +86,7 @@ type participantOverlayInfo struct {
 	muted      bool
 	noCamera   bool
 	audioLevel float64
+	frame      cameraFrame
 }
 
 // should be called with e.mu held
@@ -100,6 +105,7 @@ func (e *LivekitCompositor) refreshOverlayCache() {
 		ParticipantCount: len(e.participants),
 		screen:           e.overlayScreen,
 	}
+	cache.background, cache.borders = cameraDecoration(cache.vW, cache.vH, cache.infos)
 
 	c.overlayCache.Store(cache)
 }
@@ -153,10 +159,14 @@ func (e *LivekitCompositor) collectParticipantOverlayInfo() []participantOverlay
 			}
 		}
 		_, hasMic := e.tracks[livekit.TrackSource_MICROPHONE][sid]
-		_, hasCam := e.tracks[livekit.TrackSource_CAMERA][sid]
+		cam, hasCam := e.tracks[livekit.TrackSource_CAMERA][sid]
 		level := 0.0
 		if hasMic {
 			level = float64(p.Level)
+		}
+		var frame cameraFrame
+		if hasCam && e.LivekitCompositorCamera != nil {
+			frame = e.LivekitCompositorCamera.cameraFrameOf(cam.SSRC)
 		}
 		// fmt.Printf("Collecting overlay info for participant %s: name=%s, hasMic=%v, hasCam=%v, level=%.2f\n", sid, name, hasMic, hasCam, level)
 		out[i] = participantOverlayInfo{
@@ -166,6 +176,7 @@ func (e *LivekitCompositor) collectParticipantOverlayInfo() []participantOverlay
 			noCamera:   !hasCam,
 			audioLevel: level,
 			identity:   identity,
+			frame:      frame,
 		}
 	}
 	return out
@@ -206,6 +217,19 @@ func (c *LivekitCompositorCamera) releasePango() {
 	c.pangoLayout = nil
 	c.pangoBold.Free()
 	c.pangoSans.Free()
+}
+
+func fillRects(cr *cairo.Context, rects []image.Rectangle, c rgb) {
+	if len(rects) == 0 {
+		return
+	}
+	cr.Save()
+	cr.SetSourceRGB(c.r, c.g, c.b)
+	for _, r := range rects {
+		cr.Rectangle(float64(r.Min.X), float64(r.Min.Y), float64(r.Dx()), float64(r.Dy()))
+	}
+	cr.Fill()
+	cr.Restore()
 }
 
 func (e *LivekitCompositor) cameraOverlayDrawCallback(self *gst.Bin, overlay *gst.Element, cr *cairo.Context, timestamp gst.ClockTime) {
@@ -253,27 +277,9 @@ func (e *LivekitCompositor) cameraOverlayDrawCallback(self *gst.Bin, overlay *gs
 		cr.ClosePath()
 	}
 
-	// pathParticipantRect: rounded rect that frames participant idx's tile.
-	const cornerRadius = 8.0
-	pathParticipantRect := func(idx int) {
-		w, h, x, y := cameraComputeSize(vW, vH, idx, nTracks)
-		pathRoundedRect(float64(x), float64(y), float64(w), float64(h), cornerRadius)
-	}
+	fillRects(cr, cache.background, mosaicBackground)
 
-	// 1. Mask everything outside the rounded tile interiors with black,
-	// so the underlying compositor video is only visible inside the rounded
-	// rects. One even-odd fill: outer frame rect XOR'd against N tile holes.
-	cr.Save()
-	cr.SetFillRule(cairo.FILL_RULE_EVEN_ODD)
-	cr.SetSourceRGBA(bgColorR, bgColorG, bgColorB, 1.0)
-	cr.Rectangle(0, 0, videoW, videoH)
-	for idx := range infos {
-		pathParticipantRect(idx)
-	}
-	cr.Fill()
-	cr.Restore()
-
-	// 2. Per-tile decoration.
+	// Per-tile decoration.
 	drawAvatar := func(cx, cy, radius float64, name, initial string) {
 		// Flat-filled disc, color derived from the participant name.
 		rByte, gByte, bByte := AvatarColor(name)
@@ -369,7 +375,7 @@ func (e *LivekitCompositor) cameraOverlayDrawCallback(self *gst.Bin, overlay *gs
 		if info.noCamera {
 			cr.Save()
 			cr.SetSourceRGBA(0.15613, 0.15466, 0.24084, 1.0)
-			pathRoundedRect(x, y, tw, th, cornerRadius)
+			cr.Rectangle(x, y, tw, th)
 			cr.Fill()
 			cr.Restore()
 			r := math.Min(tw, th) * 0.28
@@ -379,17 +385,6 @@ func (e *LivekitCompositor) cameraOverlayDrawCallback(self *gst.Bin, overlay *gs
 			}
 			drawAvatar(x+tw/2, y+th/2, r, info.name, initial)
 		}
-
-		// Tile outline (drawn AFTER mask so the stroke straddles the
-		// boundary correctly — half over the black, half over the video).
-		cr.Save()
-		cr.SetSourceRGBA(0.26587, 0.54004, 0.94434, 0.9)
-		outlineWidth := min(4, info.audioLevel*20)
-		// fmt.Printf("Drawing outline for participant %s with audio level %.2f: width=%.2f\n", info.name, info.audioLevel, outlineWidth)
-		cr.SetLineWidth(outlineWidth)
-		pathRoundedRect(x, y, tw, th, cornerRadius)
-		cr.Stroke()
-		cr.Restore()
 
 		// Mute icon center; its drawn box spans muteIconBoxSize × muteIconBoxSize
 		// around that center, so its top-left lands at (iconLeft, iconTop).
@@ -406,6 +401,8 @@ func (e *LivekitCompositor) cameraOverlayDrawCallback(self *gst.Bin, overlay *gs
 		}
 		drawLabelPill(info.name, pillX, iconTop)
 	}
+
+	fillRects(cr, cache.borders, screenBrand)
 
 	// Overflow indicator: when more participants exist than displayed tiles,
 	// show a "+N more" pill in the bottom-right of the frame so users know

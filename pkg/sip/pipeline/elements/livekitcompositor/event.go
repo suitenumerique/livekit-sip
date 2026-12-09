@@ -74,6 +74,7 @@ func (e *LivekitCompositor) onActiveSpeakersChanged(instance *gst.Element, struc
 	e.applyCameraLayout(self, layout)
 
 	e.currentLayout = layout
+	e.refreshOverlayCache()
 }
 
 func (e *LivekitCompositor) onParticipantJoin(instance *gst.Element, structure *gst.Structure) {

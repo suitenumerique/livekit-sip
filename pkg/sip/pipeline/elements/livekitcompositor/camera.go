@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"image"
 	"math"
 	"sync/atomic"
 	"time"
@@ -332,24 +333,143 @@ func (e *LivekitCompositor) hideCameraTrack(self *gst.Bin, pad *gst.Pad) {
 	}
 }
 
+const (
+	cameraTileGap     = 8
+	cameraBorderWidth = 3
+)
+
 func cameraComputeSize(videoWidth, videoHeight int, idx int, nTrack int) (width, height, x, y int) {
-	const border = 5
+	if nTrack <= 1 {
+		return videoWidth, videoHeight, 0, 0
+	}
 
 	cols := int(math.Ceil(math.Sqrt(float64(nTrack))))
 	rows := int(math.Ceil(float64(nTrack) / float64(cols)))
 
-	width = int(videoWidth) / cols
-	height = int(videoHeight) / rows
+	width = (videoWidth - (cols-1)*cameraTileGap) / cols
+	height = (videoHeight - (rows-1)*cameraTileGap) / rows
+	if width*9 > height*16 {
+		width = height * 16 / 9
+	} else {
+		height = width * 9 / 16
+	}
 
-	x = (idx % cols) * width
-	y = (idx / cols) * height
-
-	width -= border * 2
-	height -= border * 2
-	x += border
-	y += border
+	x = (videoWidth-cols*width-(cols-1)*cameraTileGap)/2 + (idx%cols)*(width+cameraTileGap)
+	y = (videoHeight-rows*height-(rows-1)*cameraTileGap)/2 + (idx/cols)*(height+cameraTileGap)
 
 	return
+}
+
+func cameraTileRect(videoWidth, videoHeight, idx, nTrack int) image.Rectangle {
+	w, h, x, y := cameraComputeSize(videoWidth, videoHeight, idx, nTrack)
+	return image.Rect(x, y, x+w, y+h)
+}
+
+type cameraFrame struct {
+	width, height int
+	parN, parD    int
+}
+
+func cameraVideoRect(tile image.Rectangle, f cameraFrame) image.Rectangle {
+	// Same arithmetic as the compositor keep-aspect-ratio sizing policy.
+	padW, padH := tile.Dx(), tile.Dy()
+	darN, darD := int64(f.width)*int64(f.parN), int64(f.height)*int64(f.parD)
+	if darN <= 0 || darD <= 0 || padW <= 0 || padH <= 0 {
+		return image.Rectangle{}
+	}
+	if darN*int64(padH) == int64(padW)*darD {
+		return tile
+	}
+	srcH := int(int64(padW) * darD / darN)
+	if srcH == 0 {
+		return image.Rectangle{}
+	}
+	srcRatio := float64(padW) / float64(srcH)
+	dstRatio := float64(padW) / float64(padH)
+	w, h := padW, padH
+	switch {
+	case srcRatio > dstRatio:
+		h = int(float64(padW) / srcRatio)
+	case srcRatio < dstRatio:
+		w = int(float64(padH) * srcRatio)
+	}
+	x := tile.Min.X + (padW-w)/2
+	y := tile.Min.Y + (padH-h)/2
+	return image.Rect(x, y, x+w, y+h)
+}
+
+func (c *LivekitCompositorCamera) cameraFrameOf(ssrc uint) cameraFrame {
+	if c.Compositor == nil {
+		return cameraFrame{}
+	}
+	pad := c.Compositor.GetStaticPad(fmt.Sprintf("sink_%d", ssrc))
+	if pad == nil {
+		return cameraFrame{}
+	}
+	caps := pad.CurrentCaps()
+	if caps == nil || caps.IsEmpty() {
+		return cameraFrame{}
+	}
+	s := caps.GetStructureAt(0)
+	width, errW := s.GetInt("width")
+	height, errH := s.GetInt("height")
+	if errW != nil || errH != nil || width <= 0 || height <= 0 {
+		return cameraFrame{}
+	}
+	parN, parD, err := s.GetFraction("pixel-aspect-ratio")
+	if err != nil || parN <= 0 || parD <= 0 {
+		parN, parD = 1, 1
+	}
+	return cameraFrame{width: width, height: height, parN: parN, parD: parD}
+}
+
+func cameraDecoration(videoWidth, videoHeight int, infos []participantOverlayInfo) (background, borders []image.Rectangle) {
+	n := len(infos)
+	if n == 0 {
+		return nil, nil
+	}
+	covered := make([]image.Rectangle, 0, n)
+	for idx, info := range infos {
+		tile := cameraTileRect(videoWidth, videoHeight, idx, n)
+		switch {
+		case info.noCamera:
+			covered = append(covered, tile)
+		case info.frame.width > 0:
+			covered = append(covered, cameraVideoRect(tile, info.frame))
+		}
+		if n > 1 && info.audioLevel > 0 {
+			borders = append(borders, subtractRects(tile, []image.Rectangle{tile.Inset(cameraBorderWidth)})...)
+		}
+	}
+	return subtractRects(image.Rect(0, 0, videoWidth, videoHeight), covered), borders
+}
+
+func subtractRects(area image.Rectangle, holes []image.Rectangle) []image.Rectangle {
+	out := []image.Rectangle{area}
+	for _, hole := range holes {
+		next := make([]image.Rectangle, 0, len(out)+3)
+		for _, r := range out {
+			in := r.Intersect(hole)
+			if in.Empty() {
+				next = append(next, r)
+				continue
+			}
+			if in.Min.Y > r.Min.Y {
+				next = append(next, image.Rect(r.Min.X, r.Min.Y, r.Max.X, in.Min.Y))
+			}
+			if in.Max.Y < r.Max.Y {
+				next = append(next, image.Rect(r.Min.X, in.Max.Y, r.Max.X, r.Max.Y))
+			}
+			if in.Min.X > r.Min.X {
+				next = append(next, image.Rect(r.Min.X, in.Min.Y, in.Min.X, in.Max.Y))
+			}
+			if in.Max.X < r.Max.X {
+				next = append(next, image.Rect(in.Max.X, in.Min.Y, r.Max.X, in.Max.Y))
+			}
+		}
+		out = next
+	}
+	return out
 }
 
 // CameraTileVideoSize returns the 16:9 video area of one tile when nTrack
