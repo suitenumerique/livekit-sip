@@ -59,6 +59,7 @@ type SipTrack struct {
 	linkFeedbackStop    chan struct{}
 	linkFeedbackStarted bool
 	linkFeedbackTicks   int
+	receiverReports     receiverReportTracker
 
 	tmmbrKbps      int
 	rxLossTicks    int
@@ -463,7 +464,11 @@ func (t *SipTrack) stopLinkFeedback() {
 }
 
 func (t *SipTrack) pushLinkFeedback(e *SipBin, self *gst.Bin) {
-	rttMs, fractionLost := e.linkFeedback(t.Kind)
+	var reports []ReceiverReport
+	if st, err := e.getStats(t.Kind); err == nil && st != nil {
+		reports = t.receiverReports.current(st, time.Now())
+	}
+	rttMs, fractionLost := linkFeedback(reports)
 
 	t.keyframeMu.Lock()
 	tmmbrKbps := t.tmmbrKbps
@@ -488,7 +493,7 @@ func (t *SipTrack) pushLinkFeedback(e *SipBin, self *gst.Bin) {
 	if fractionLost > 0 || t.linkFeedbackTicks%5 == 1 {
 		level = gst.LevelInfo
 	}
-	packetsLost, jitter, extHighestSeq := e.deviceReportDetails(t.Kind)
+	packetsLost, jitter, extHighestSeq := deviceReportDetails(reports)
 	self.Log(CAT, level, fmt.Sprintf("Device link feedback\nkind=%d\nfraction_lost=%d\npackets_lost=%d\njitter=%d\next_highest_seq=%d\nrtt_ms=%d\ntmmbr_kbps=%d\nbudget_kbps=%d", t.Kind, fractionLost, packetsLost, jitter, extHighestSeq, rttMs, tmmbrKbps, budgetKbps))
 
 	st := gst.NewStructure("vopenia-link-feedback")
@@ -835,35 +840,23 @@ func (t *SipTrack) sendTmmbr(self *gst.Bin, mediaSSRC uint32, bps uint64) {
 // deviceReportDetails returns the cumulative packets lost, the jitter and the
 // extended highest sequence number of the latest receiver report from the
 // device for our sending source.
-func (e *SipBin) deviceReportDetails(kind livekit.TrackSource) (packetsLost int32, jitter uint32, extHighestSeq uint32) {
-	st, err := e.getStats(kind)
-	if err != nil || st == nil {
-		return 0, 0, 0
-	}
-	for _, src := range st.Sources {
-		for _, rr := range src.ReceivedRR {
-			packetsLost = rr.PacketsLost
-			jitter = rr.Jitter
-			extHighestSeq = rr.ExtHighestSeq
-		}
+func deviceReportDetails(reports []ReceiverReport) (packetsLost int32, jitter uint32, extHighestSeq uint32) {
+	for _, rr := range reports {
+		packetsLost = rr.PacketsLost
+		jitter = rr.Jitter
+		extHighestSeq = rr.ExtHighestSeq
 	}
 	return packetsLost, jitter, extHighestSeq
 }
 
-func (e *SipBin) linkFeedback(kind livekit.TrackSource) (rttMs int, fractionLost uint8) {
-	st, err := e.getStats(kind)
-	if err != nil || st == nil {
-		return 0, 0
-	}
+func linkFeedback(reports []ReceiverReport) (rttMs int, fractionLost uint8) {
 	var maxRtt uint32
-	for _, src := range st.Sources {
-		for _, rr := range src.ReceivedRR {
-			if rr.RoundTrip > maxRtt {
-				maxRtt = rr.RoundTrip
-			}
-			if rr.FractionLost > fractionLost {
-				fractionLost = rr.FractionLost
-			}
+	for _, rr := range reports {
+		if rr.RoundTrip > maxRtt {
+			maxRtt = rr.RoundTrip
+		}
+		if rr.FractionLost > fractionLost {
+			fractionLost = rr.FractionLost
 		}
 	}
 	return int(uint64(maxRtt) * 1000 / 65536), fractionLost
