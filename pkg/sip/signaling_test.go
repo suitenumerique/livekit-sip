@@ -650,8 +650,7 @@ func TestReinvite(t *testing.T) {
 			req, _, err = call.Invite(call.localSDP)
 			require.NoError(t, err)
 			resp = st.TestUA.TransactionRequest(t, req, true)
-			require.Equal(t, sip.StatusCode(200), resp.StatusCode, "reinvite for outbound call should get 200 OK")
-			require.NotEqual(t, serverLocalSDP, resp.Body(), "reinvite for new call should return new server local SDP")
+			require.Equal(t, sip.StatusCallTransactionDoesNotExists, resp.StatusCode, "reinvite for an unknown dialog should get 481")
 		})
 	})
 	t.Run("outbound", func(t *testing.T) {
@@ -697,8 +696,7 @@ func TestReinvite(t *testing.T) {
 			req, _, err = call.Invite(call.localSDP)
 			require.NoError(t, err)
 			resp = st.TestUA.TransactionRequest(t, req, false)
-			require.Equal(t, sip.StatusCode(200), resp.StatusCode, "reinvite for outbound call should get 200 OK")
-			require.NotEqual(t, serverLocalSDP, resp.Body(), "reinvite for new call should return new server local SDP")
+			require.Equal(t, sip.StatusCallTransactionDoesNotExists, resp.StatusCode, "reinvite for an unknown dialog should get 481")
 		})
 	})
 }

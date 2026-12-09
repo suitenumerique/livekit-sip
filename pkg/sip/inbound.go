@@ -74,6 +74,8 @@ var allowHeader = sip.NewHeader("Allow", "INVITE, ACK, CANCEL, BYE, UPDATE, NOTI
 
 var errNoACK = errors.New("no ACK received for 200 OK")
 
+var errUnknownDialog = errors.New("re-INVITE for unknown dialog")
+
 // hashPassword creates a SHA256 hash of the password for logging purposes
 func hashPassword(password string) string {
 	if password == "" {
@@ -347,6 +349,7 @@ func (s *Server) processInvite(req *sip.Request, tx sip.ServerTransaction) (retE
 		return psrpc.NewError(psrpc.MalformedRequest, errors.Wrap(err, "cannot parse source IP"))
 	}
 	tr := callTransportFromReq(req)
+	toTag, _ := GetLocalTagUAS(req)
 
 	cc, err := s.newInbound(req, tx, src)
 	if err != nil {
@@ -405,6 +408,11 @@ func (s *Server) processInvite(req *sip.Request, tx sip.ServerTransaction) (retE
 	// Process reinvite for existing outbound calls
 	if s.sipUnhandled != nil && s.sipUnhandled(req, tx) {
 		return nil
+	}
+	if existing == nil && toTag != "" && !s.isProvisionalTag(cc) {
+		log.Warnw("re-INVITE for non-existent call", errUnknownDialog)
+		_ = tx.Respond(sip.NewResponseFromRequest(req, sip.StatusCallTransactionDoesNotExists, "Call does not exist", nil))
+		return psrpc.NewError(psrpc.NotFound, errUnknownDialog)
 	}
 
 	from, to := cc.From(), cc.To()
@@ -543,6 +551,13 @@ func (s *Server) processInvite(req *sip.Request, tx sip.ServerTransaction) (retE
 	call.sigTs.InviteTime = start
 	call.sigTs.TryingTime = tryingTime
 	return call.handleInvite(call.ctx, tid, req, r.TrunkID, s.conf)
+}
+
+func (s *Server) isProvisionalTag(cc *sipInbound) bool {
+	s.cmu.Lock()
+	tag, ok := s.provisionalInvites.Get([2]string{cc.SIPCallID(), string(cc.Tag())})
+	s.cmu.Unlock()
+	return ok && tag == cc.ID()
 }
 
 func (s *Server) onOptions(log *slog.Logger, req *sip.Request, tx sip.ServerTransaction) {
