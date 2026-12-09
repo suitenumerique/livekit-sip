@@ -728,6 +728,7 @@ type inboundCall struct {
 	mmu         sync.Mutex
 	medias      *MediaOrchestrator // GStreamer media+room orchestrator
 	dtmf        chan dtmf.Event    // buffered
+	mic         *micControl
 	callDur     func() time.Duration
 	joinDur     func() time.Duration
 	forwardDTMF atomic.Bool
@@ -1242,6 +1243,8 @@ func (c *inboundCall) runMediaConn(tid traceid.ID, offerData []byte, mconf *sipM
 	c.mon.SDPSize(len(answerData), false)
 	c.log().Debugw("SDP answer", "sdp", string(answerData))
 
+	c.mic = newMicControl(c)
+	c.medias.MicrophoneHandler(c.mic.update)
 	c.medias.DtmfHandler(c.handleDTMF)
 	return answerData, nil
 }
@@ -1760,6 +1763,7 @@ func (c *inboundCall) playAudio(ctx context.Context, fd int) {
 
 func (c *inboundCall) handleDTMF(tone dtmf.Event) {
 	if c.forwardDTMF.Load() {
+		c.meetingKey(tone)
 		return
 	}
 	// We should have enough buffer here.

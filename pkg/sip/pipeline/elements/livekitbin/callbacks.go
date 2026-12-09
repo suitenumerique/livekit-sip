@@ -82,6 +82,10 @@ func (e *LivekitBin) callabcks() *lksdk.RoomCallback {
 			},
 			OnTrackPublished: e.OnTrackPublished,
 			OnTrackMuted: func(pub lksdk.TrackPublication, p lksdk.Participant) {
+				if local, ok := pub.(*lksdk.LocalTrackPublication); ok {
+					e.onLocalTrackMuted(local, true)
+					return
+				}
 				if _, err := glib.IdleAdd(func() {
 					e.livekitMu.Lock()
 					defer e.livekitMu.Unlock()
@@ -91,6 +95,10 @@ func (e *LivekitBin) callabcks() *lksdk.RoomCallback {
 				}
 			},
 			OnTrackUnmuted: func(pub lksdk.TrackPublication, p lksdk.Participant) {
+				if local, ok := pub.(*lksdk.LocalTrackPublication); ok {
+					e.onLocalTrackMuted(local, false)
+					return
+				}
 				if _, err := glib.IdleAdd(func() {
 					e.livekitMu.Lock()
 					defer e.livekitMu.Unlock()
@@ -117,6 +125,10 @@ func (e *LivekitBin) callabcks() *lksdk.RoomCallback {
 						self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to set pub property on sink track for publication\npublication=%s\nerr=%v", pub.SID(), err))
 						self.Error(fmt.Sprintf("Failed to set pub property on sink track for publication %s", pub.SID()), err)
 					}
+				}
+
+				if kind == livekit.TrackSource_MICROPHONE {
+					e.onLocalMicrophonePublished(pub)
 				}
 			},
 		},

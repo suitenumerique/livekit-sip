@@ -66,6 +66,8 @@ var sinkTrackProperties = []*glib.ParamSpec{
 	),
 }
 
+const EventOOBRepublish = "livekitsip-livekitbin-republish"
+
 // TrackFactory creates the primary and the optional backup track of a publication.
 type TrackFactory func() (*lksdk.LocalTrack, *lksdk.LocalTrack, error)
 
@@ -316,6 +318,15 @@ func (s *SinkTrack) Event(self *base.GstBaseSink, event *gst.Event) bool {
 		case sipbin.EventOOBStreamOn:
 			self.Log(CAT, gst.LevelDebug, "Received OOB Stream On event, starting track")
 			s.off.Store(false)
+			s.publishAsync(self)
+			return true
+		case EventOOBRepublish:
+			if s.off.Load() || s.stopped.Load() {
+				self.Log(CAT, gst.LevelInfo, "Track is off, not republishing")
+				return false
+			}
+			self.Log(CAT, gst.LevelInfo, "Republishing track")
+			s.unPublish(self)
 			s.publishAsync(self)
 			return true
 		}

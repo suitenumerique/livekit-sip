@@ -10,6 +10,7 @@ import (
 	"github.com/go-gst/go-gst/gst"
 	"github.com/livekit/protocol/livekit"
 	lksdk "github.com/livekit/server-sdk-go/v2"
+	"github.com/livekit/sip/pkg/sip/meeting"
 	"github.com/livekit/sip/pkg/sip/pipeline/elements/livekitbin/livekittracks"
 	"github.com/livekit/sip/pkg/sip/pipeline/metrics"
 	"github.com/pion/webrtc/v4"
@@ -139,6 +140,8 @@ type LivekitBin struct {
 	jitterbuffers map[uint64]*gst.Element // key is session<<32 | ssrc
 	jbStatsTimer  bool
 
+	mic microphone
+
 	livekitMu sync.Mutex
 }
 
@@ -195,12 +198,29 @@ func (e *LivekitBin) ClassInit(klass *glib.ObjectClass) {
 		gst.TypeStructure, // ParticipantInfo
 	)
 
+	gst.SignalNew(
+		class.Type(),
+		"microphone-changed",
+		gst.SignalRunLast,
+		glib.TYPE_NONE,
+		glib.TYPE_BOOLEAN, // muted
+		glib.TYPE_BOOLEAN, // muted remotely
+		glib.TYPE_BOOLEAN, // allowed
+	)
+
 	// action signals
 	gst.SignalNew(
 		class.Type(),
 		"connect",
 		gst.SignalRunLast,
 		glib.TYPE_NONE,
+	)
+
+	gst.SignalNew(
+		class.Type(),
+		"toggle-microphone",
+		gst.SignalRunLast,
+		glib.TYPE_INT,
 	)
 
 	class.AddPadTemplate(gst.NewPadTemplate(
@@ -231,6 +251,7 @@ func (e *LivekitBin) InstanceInit(instance *glib.Object) {
 	e.cameraDims = make(map[string][2]uint32)
 	e.wanted = make(map[string]struct{})
 	e.jitterbuffers = make(map[uint64]*gst.Element)
+	e.mic.state = meeting.MicState{Allowed: true}
 	for i := range e.PtMap {
 		e.PtMap[i] = make(map[uint8]*gst.Caps)
 	}
@@ -290,6 +311,18 @@ func (e *LivekitBin) Constructed(instance *glib.Object) {
 	}); err != nil {
 		self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to connect to connect signal\nerr=%v", err))
 		self.Error("Failed to connect to connect signal", err)
+		return
+	}
+
+	if _, err := self.Connect("toggle-microphone", func(instance *gst.Element) int {
+		ptr := eweak.Value()
+		if ptr == nil {
+			return int(meeting.MicUnavailable)
+		}
+		return int(ptr.toggleMicrophone())
+	}); err != nil {
+		self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to connect to toggle-microphone signal\nerr=%v", err))
+		self.Error("Failed to connect to toggle-microphone signal", err)
 		return
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/go-gst/go-gst/gst"
 	"github.com/livekit/media-sdk/dtmf"
 	"github.com/livekit/protocol/logger"
+	"github.com/livekit/sip/pkg/sip/meeting"
 	"github.com/livekit/sip/pkg/sip/pipeline"
 	"github.com/livekit/sip/pkg/sip/pipeline/elements/livekitcompositor"
 	"github.com/livekit/sipgo/sip"
@@ -80,6 +81,7 @@ type MediaOrchestrator struct {
 	wg    sync.WaitGroup
 
 	dtmfHandler func(ev dtmf.Event)
+	micHandler  func(st meeting.MicState)
 
 	lastFastUpdate atomic.Int64
 }
@@ -365,6 +367,7 @@ func (o *MediaOrchestrator) loopEvents() {
 	// Resolve the channels once instead of dereferencing o.pipeline on each select iteration.
 	sendOfferCh := o.pipeline.SendOfferCh()
 	dtmfCh := o.pipeline.DTMF()
+	micCh := o.pipeline.Microphone()
 	var lastDTMF pipeline.DTMFEvent
 	var pairs dtmfPairs
 	for {
@@ -407,7 +410,10 @@ func (o *MediaOrchestrator) loopEvents() {
 				Code:  byte(nb),
 				Digit: digit,
 			})
-
+		case st := <-micCh:
+			if o.micHandler != nil {
+				o.micHandler(st)
+			}
 		}
 	}
 }
@@ -594,6 +600,21 @@ func (o *MediaOrchestrator) ForceKeyframeToDevice() {
 		return
 	}
 	o.log.Infow("Requested keyframe toward the device", "streams", requested)
+}
+
+func (o *MediaOrchestrator) MicrophoneHandler(h func(st meeting.MicState)) {
+	o.micHandler = h
+}
+
+func (o *MediaOrchestrator) ToggleMicrophone() meeting.MicToggle {
+	if o == nil || o.pipeline == nil || o.closed.Load() {
+		return meeting.MicUnavailable
+	}
+	t, err := o.pipeline.ToggleMicrophone()
+	if err != nil {
+		o.log.Debugw("cannot toggle the microphone", "error", err)
+	}
+	return t
 }
 
 func (o *MediaOrchestrator) ShowScreen(s livekitcompositor.Screen) {

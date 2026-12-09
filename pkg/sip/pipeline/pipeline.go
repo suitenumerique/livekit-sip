@@ -16,6 +16,7 @@ import (
 	"github.com/livekit/protocol/livekit"
 	"github.com/livekit/protocol/logger"
 	"github.com/livekit/sip/pkg/config"
+	"github.com/livekit/sip/pkg/sip/meeting"
 	"github.com/livekit/sip/pkg/sip/pipeline/debug"
 	"github.com/livekit/sip/pkg/sip/pipeline/elements/sipbin"
 )
@@ -49,6 +50,7 @@ type Pipeline struct {
 	bus       *gst.Bus
 	dtmfCh    chan DTMFEvent
 	dtmfSeq   atomic.Uint64
+	micCh     chan meeting.MicState
 
 	dumpCH   chan bool
 	debugSrv *debug.Server
@@ -415,6 +417,7 @@ func New(ctx context.Context, log logger.Logger, sipOpt SipOpt, sipCallID string
 		ctx:                   ctx,
 		cancel:                cancel,
 		dtmfCh:                make(chan DTMFEvent, 10),
+		micCh:                 make(chan meeting.MicState, 16),
 		dumpCH:                make(chan bool, 1024),
 		qosLast:               make(map[string]time.Time),
 		videoWidth:            sipOpt.VideoWidth,

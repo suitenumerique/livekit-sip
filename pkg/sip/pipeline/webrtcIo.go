@@ -11,6 +11,7 @@ import (
 	"github.com/go-gst/go-gst/gst"
 	"github.com/livekit/protocol/livekit"
 	"github.com/livekit/protocol/logger"
+	"github.com/livekit/sip/pkg/sip/meeting"
 	"github.com/livekit/sip/pkg/sip/pipeline/elements/hop"
 )
 
@@ -137,6 +138,16 @@ func (wio *WebrtcIo) Create() error {
 		}
 	}); err != nil {
 		return fmt.Errorf("failed to connect to livekitbin participant-left signal: %w", err)
+	}
+
+	if _, err := wio.LivekitBin.Connect("microphone-changed", func(_ *gst.Element, muted, remote, allowed bool) {
+		ptr := wiow.Value()
+		if ptr == nil || ptr.pipeline == nil {
+			return
+		}
+		ptr.pipeline.microphoneChanged(meeting.MicState{Muted: muted, Remote: remote, Allowed: allowed})
+	}); err != nil {
+		return fmt.Errorf("failed to connect to livekitbin microphone-changed signal: %w", err)
 	}
 
 	return nil

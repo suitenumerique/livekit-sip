@@ -82,6 +82,7 @@ func (e *LivekitBin) OnConnectSignal(instance *gst.Element) {
 	e.Set(RoomStateJoined)
 	e.Unset(RoomStateJoining)
 	self.Log(CAT, gst.LevelInfo, "Connected to LiveKit room")
+	e.watchMicrophonePermission(self)
 
 	for _, rp := range e.room.GetRemoteParticipants() {
 		e.OnParticipantConnected(rp)
