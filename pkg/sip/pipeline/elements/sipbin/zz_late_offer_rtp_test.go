@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -122,4 +123,69 @@ func TestLateOffer_RtpBeforeAnswer(t *testing.T) {
 
 	require.Empty(t, streamErrors, "the audio receive path failed before the answer was applied")
 	require.Positive(t, audioCount.Load(), "no audio buffer delivered after the answer")
+}
+
+// TestLateOffer_SendBeforeAnswer pushes live mixed audio into the microphone
+// send pad while the answer has not arrived yet, then applies the answer: the
+// device must receive the audio that follows.
+func TestLateOffer_SendBeforeAnswer(t *testing.T) {
+	f := newFixture(t, []*gst.Caps{pcmuCaps(), h264Caps()})
+
+	offer := f.emitOffer(t, "")
+	require.NotEmpty(t, offer)
+
+	device, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	defer device.Close()
+	var received atomic.Int32
+	go func() {
+		buf := make([]byte, 1500)
+		for {
+			if _, err := device.Read(buf); err != nil {
+				return
+			}
+			received.Add(1)
+		}
+	}()
+
+	src, err := gst.NewElementWithProperties("audiotestsrc", map[string]any{"is-live": true, "samplesperbuffer": 80})
+	require.NoError(t, err)
+	srcCaps, err := gst.NewElementWithProperties("capsfilter", map[string]any{
+		"caps": gst.NewCapsFromString("audio/x-raw,format=S16LE,rate=8000,channels=1,layout=interleaved"),
+	})
+	require.NoError(t, err)
+	mixer, err := gst.NewElement("audiomixer")
+	require.NoError(t, err)
+	enc, err := gst.NewElement("mulawenc")
+	require.NoError(t, err)
+	pay, err := gst.NewElement("rtppcmupay")
+	require.NoError(t, err)
+	chain := []*gst.Element{src, srcCaps, mixer, enc, pay}
+	require.NoError(t, f.pipeline.AddMany(chain...))
+	require.NoError(t, gst.ElementLinkMany(chain...))
+
+	sendPad := f.sipbin.GetRequestPad(fmt.Sprintf("send_rtp_sink_%d", livekit.TrackSource_MICROPHONE))
+	require.NotNil(t, sendPad)
+	require.Equal(t, gst.PadLinkOK, pay.GetStaticPad("src").Link(sendPad))
+
+	require.NoError(t, f.pipeline.SetState(gst.StatePlaying))
+	cr, st := f.pipeline.GetState(gst.StatePlaying, gst.ClockTime(5*time.Second))
+	require.Equal(t, gst.StateChangeSuccess, cr)
+	require.Equal(t, gst.StatePlaying, st)
+
+	time.Sleep(300 * time.Millisecond)
+	require.Zero(t, received.Load(), "audio sent before the answer")
+
+	answer := makeSDP("127.0.0.1",
+		fmt.Sprintf("m=audio %d RTP/AVP 0\r\na=rtpmap:0 PCMU/8000", device.LocalAddr().(*net.UDPAddr).Port),
+		"m=video 0 RTP/AVP 126\r\na=rtpmap:126 H264/90000\r\na=content:main",
+		"m=video 0 RTP/AVP 126\r\na=rtpmap:126 H264/90000\r\na=content:slides",
+		"m=application 0 UDP/BFCP *",
+	)
+	f.emitAckWithSDP(t, answer)
+
+	require.Eventually(t, func() bool { return received.Load() >= 20 }, 3*time.Second, 50*time.Millisecond,
+		"audio pushed before the answer stopped the send path: %d packets received", received.Load())
+
+	f.close()
 }

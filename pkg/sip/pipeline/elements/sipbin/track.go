@@ -45,6 +45,7 @@ type SipTrack struct {
 	RtpFilter   *gst.Element
 	continuity  *rtpContinuity
 	rx          *rxCounter
+	sendReady   *atomic.Bool
 
 	deviceRtcpAddr  *net.UDPAddr
 	keyframeMu      sync.Mutex
@@ -170,6 +171,15 @@ func (e *SipBin) NewTrack(self *gst.Bin, idx int, kind livekit.TrackSource, prot
 		}
 	}
 
+	// Drop outgoing RTP until Init has started the udpsink.
+	sendReady := &atomic.Bool{}
+	rtpFilter.GetStaticPad("src").AddProbe(gst.PadProbeTypeBuffer|gst.PadProbeTypeBufferList, func(_ *gst.Pad, _ *gst.PadProbeInfo) gst.PadProbeReturn {
+		if sendReady.Load() {
+			return gst.PadProbeRemove
+		}
+		return gst.PadProbeDrop
+	})
+
 	return &SipTrack{
 		Idx:        idx,
 		Kind:       kind,
@@ -185,6 +195,7 @@ func (e *SipBin) NewTrack(self *gst.Bin, idx int, kind livekit.TrackSource, prot
 		RtpFilter:  rtpFilter,
 		continuity: &rtpContinuity{},
 		rx:         &rxCounter{},
+		sendReady:  sendReady,
 	}, nil
 }
 
@@ -324,6 +335,7 @@ func (t *SipTrack) Init(e *SipBin, self *gst.Bin, media *gstsdp.Media, session *
 		return fmt.Errorf("failed to start track: %v", errs)
 	}
 
+	t.sendReady.Store(true)
 	t.initialized.Store(true)
 
 	self.Log(CAT, gst.LevelDebug, fmt.Sprintf("Initialized track\ntrack=%d\nkind=%d\naddr=%s\nrtp=%d\nrtcp=%d\nsend=%t\nrecv=%t", t.Idx, t.Kind, host, media.GetPort(), rtcpPort, t.send, t.recv))
