@@ -193,6 +193,17 @@ func (o *MediaOrchestrator) UpdateStats() {
 	}
 }
 
+func (o *MediaOrchestrator) FreshStats() *pipeline.CallStats {
+	if o == nil || o.pipeline == nil {
+		return nil
+	}
+	stats, err := o.pipeline.GetStats()
+	if err != nil {
+		return nil
+	}
+	return stats
+}
+
 func (o *MediaOrchestrator) logRtpStall(ev rtpStallEvent) {
 	if ev.Resumed {
 		o.log.Infow("device RTP resumed", "kind", ev.Kind, "ssrc", ev.Source.SSRC, "stalledFor", ev.Duration, "packetsReceived", ev.Source.PacketsReceived)

@@ -57,6 +57,7 @@ const (
 	audioBridgeMaxDelay = 1 * time.Second
 
 	lateOfferAnswerMaxDelay = 5 * time.Second
+	audioSentCheckDelay     = 10 * time.Second
 
 	inviteOkRetryInterval      = 250 * time.Millisecond // 1/2 of T1 for faster recovery
 	inviteOkRetryIntervalMax   = 3 * time.Second
@@ -1138,6 +1139,7 @@ func (c *inboundCall) handleInvite(ctx context.Context, tid traceid.ID, req *sip
 	})
 
 	c.started.Break()
+	go c.checkAudioSent(ctx)
 	return c.waitForCallEnd(ctx, ackReceived, ackTimeout, mconf.MediaTimeout)
 }
 
@@ -1280,6 +1282,41 @@ func (c *inboundCall) waitMedia(ctx context.Context, lateOffer bool) (bool, erro
 		}
 	}
 	return true, nil
+}
+
+func (c *inboundCall) checkAudioSent(ctx context.Context) {
+	sentBefore, _ := internalPacketsSent(c.medias.FreshStats())
+	timer := time.NewTimer(audioSentCheckDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-c.medias.Closed():
+		return
+	case <-timer.C:
+	}
+	after := c.medias.FreshStats()
+	if after == nil || after.Microphone == nil || after.OnHold {
+		return
+	}
+	sentAfter, isSender := internalPacketsSent(after)
+	if sentAfter > sentBefore {
+		return
+	}
+	c.log().Warnw("No audio sent to the device since joining the room", nil, "after", audioSentCheckDelay, "packetsSent", sentAfter, "isSender", isSender)
+}
+
+func internalPacketsSent(stats *pipeline.CallStats) (sent uint64, isSender bool) {
+	if stats == nil || stats.Microphone == nil {
+		return 0, false
+	}
+	for _, src := range stats.Microphone.Sources {
+		if src.Internal {
+			sent += src.PacketsSent
+			isSender = isSender || src.IsSender
+		}
+	}
+	return sent, isSender
 }
 
 func (c *inboundCall) waitSubscribe(ctx context.Context, timeout time.Duration) (bool, error) {
