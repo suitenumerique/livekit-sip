@@ -56,6 +56,8 @@ const (
 	// This is done because of audio cutoff at the beginning of calls observed in the wild.
 	audioBridgeMaxDelay = 1 * time.Second
 
+	lateOfferAnswerMaxDelay = 5 * time.Second
+
 	inviteOkRetryInterval      = 250 * time.Millisecond // 1/2 of T1 for faster recovery
 	inviteOkRetryIntervalMax   = 3 * time.Second
 	inviteOKRetryAttempts      = 5
@@ -1020,6 +1022,8 @@ func (c *inboundCall) handleInvite(ctx context.Context, tid traceid.ID, req *sip
 		ackTimeout  <-chan time.Time
 	)
 
+	lateOffer := len(req.Body()) == 0
+
 	// We need to start media first, otherwise we won't be able to send audio prompts to the caller, or receive DTMF.
 	acceptCall := func(answerData []byte) (bool, error) {
 		defer c.mon.StageDurTimer("call-accept")()
@@ -1050,7 +1054,7 @@ func (c *inboundCall) handleInvite(ctx context.Context, tid traceid.ID, req *sip
 			// Start this timer right after the Accept.
 			ackTimeout = time.After(inviteOkAckLateTimeout)
 		}
-		if ok, err := c.waitMedia(ctx); !ok {
+		if ok, err := c.waitMedia(ctx, lateOffer); !ok {
 			return false, err
 		}
 		c.setStatus(CallActive)
@@ -1224,7 +1228,7 @@ func (c *inboundCall) runMediaConn(tid traceid.ID, offerData []byte, mconf *sipM
 	return answerData, nil
 }
 
-func (c *inboundCall) waitMedia(ctx context.Context) (bool, error) {
+func (c *inboundCall) waitMedia(ctx context.Context, lateOffer bool) (bool, error) {
 	defer c.mon.StageDurTimer("wait-media")()
 	ctx, span := Tracer.Start(ctx, "sip.inbound.waitMedia")
 	defer span.End()
@@ -1236,20 +1240,44 @@ func (c *inboundCall) waitMedia(ctx context.Context) (bool, error) {
 	// In that case both sides will hear nothing, instead of only one side having issues.
 	//
 	// Thus, we wait at most a fixed amount of time before bridging audio.
+	// With a late offer, also wait for the ACK carrying the answer, up to lateOfferAnswerMaxDelay.
 
+	start := time.Now()
 	delay := time.NewTimer(audioBridgeMaxDelay)
 	defer delay.Stop()
-	select {
-	case <-c.cc.Cancelled():
-		c.closeWithCancelled(ctx)
-		return false, nil // caller hung up
-	case <-ctx.Done():
-		c.closeWithHangup(ctx)
-		return false, nil // caller hung up
-	case <-c.medias.Closed():
-		c.closeWithHangup(ctx)
-		return false, psrpc.NewErrorf(psrpc.Canceled, "room closed")
-	case <-delay.C:
+	delayed := delay.C
+	var (
+		acked   <-chan struct{}
+		ackWait <-chan time.Time
+	)
+	if lateOffer {
+		acked = c.cc.InviteACK()
+		answerTimer := time.NewTimer(lateOfferAnswerMaxDelay)
+		defer answerTimer.Stop()
+		ackWait = answerTimer.C
+	}
+	for delayed != nil || acked != nil {
+		select {
+		case <-c.cc.Cancelled():
+			c.closeWithCancelled(ctx)
+			return false, nil // caller hung up
+		case <-ctx.Done():
+			c.closeWithHangup(ctx)
+			return false, nil // caller hung up
+		case <-c.medias.Closed():
+			c.closeWithHangup(ctx)
+			return false, psrpc.NewErrorf(psrpc.Canceled, "room closed")
+		case <-delayed:
+			delayed = nil
+		case <-acked:
+			acked, ackWait = nil, nil
+			if delayed == nil {
+				c.log().Infow("Waited for the ACK with the SDP answer before playing audio", "waited", time.Since(start))
+			}
+		case <-ackWait:
+			acked, ackWait = nil, nil
+			c.log().Warnw("No ACK with the SDP answer before playing audio", nil, "waited", lateOfferAnswerMaxDelay)
+		}
 	}
 	return true, nil
 }
