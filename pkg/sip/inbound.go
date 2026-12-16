@@ -1525,6 +1525,8 @@ func (c *inboundCall) printStats(log logger.Logger, medias *MediaOrchestrator) {
 		"camera-pt-caps", stats.CameraPtCaps,
 		"screen-share", stats.ScreenShare,
 		"screen-share-pt-caps", stats.ScreenSharePtCaps,
+		"level-from-device", stats.LevelFromDevice,
+		"level-to-device", stats.LevelToDevice,
 	)
 }
 

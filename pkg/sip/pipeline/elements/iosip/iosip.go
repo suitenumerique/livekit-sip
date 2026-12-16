@@ -9,6 +9,8 @@ import (
 	"github.com/go-gst/go-glib/glib"
 	"github.com/go-gst/go-gst/gst"
 	"github.com/livekit/protocol/livekit"
+
+	"github.com/livekit/sip/pkg/sip/pipeline/elements/audiobus"
 )
 
 func (e *IoManagerSip) RequestNewPad(instance *gst.Element, templ *gst.PadTemplate, name string, caps *gst.Caps) *gst.Pad {
@@ -722,15 +724,21 @@ func (e *IoManagerSip) padAddedAudioOut(self *gst.Bin, pad *gst.Pad, name string
 		self.Error("Failed to create factorybin element for audio output pad", err)
 		return
 	}
-	if err := self.AddMany(audioOut.Queue, audioOut.AudioRtp); err != nil {
-		self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to add queue and factorybin elements to SIP IO element for audio output pad\nerr=%v", err))
-		self.Error("Failed to add queue and factorybin elements to SIP IO element for audio output pad", err)
+	audioOut.Level, err = audiobus.NewLevel(audiobus.LevelFromDevice)
+	if err != nil {
+		self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to create level element for audio output pad\nerr=%v", err))
+		self.Error("Failed to create level element for audio output pad", err)
+		return
+	}
+	if err := self.AddMany(audioOut.Queue, audioOut.Level, audioOut.AudioRtp); err != nil {
+		self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to add queue, level and factorybin elements to SIP IO element for audio output pad\nerr=%v", err))
+		self.Error("Failed to add queue, level and factorybin elements to SIP IO element for audio output pad", err)
 		return
 	}
 
-	if err := audioOut.Queue.Link(audioOut.AudioRtp); err != nil {
-		self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to link queue element to factorybin element for audio output pad\nerr=%v", err))
-		self.Error("Failed to link queue element to factorybin element for audio output pad", err)
+	if err := gst.ElementLinkMany(audioOut.Queue, audioOut.Level, audioOut.AudioRtp); err != nil {
+		self.Log(CAT, gst.LevelError, fmt.Sprintf("Failed to link queue, level and factorybin elements for audio output pad\nerr=%v", err))
+		self.Error("Failed to link queue, level and factorybin elements for audio output pad", err)
 		return
 	}
 
@@ -761,6 +769,9 @@ func (e *IoManagerSip) padAddedAudioOut(self *gst.Bin, pad *gst.Pad, name string
 
 	if !audioOut.AudioRtp.SyncStateWithParent() {
 		self.Log(CAT, gst.LevelWarning, "Failed to sync state of factorybin element with parent")
+	}
+	if !audioOut.Level.SyncStateWithParent() {
+		self.Log(CAT, gst.LevelWarning, "Failed to sync state of level element with parent")
 	}
 	if !audioOut.Queue.SyncStateWithParent() {
 		self.Log(CAT, gst.LevelWarning, "Failed to sync state of queue element with parent")
@@ -1003,12 +1014,15 @@ func (e *IoManagerSip) padRemovedAudioOut(self *gst.Bin, pad *gst.Pad, name stri
 	if err := e.AudioOut.Queue.SetState(gst.StateNull); err != nil {
 		self.Log(CAT, gst.LevelWarning, fmt.Sprintf("Failed to set queue element to NULL state for pad\npad=%s\nerr=%v", name, err))
 	}
+	if err := e.AudioOut.Level.SetState(gst.StateNull); err != nil {
+		self.Log(CAT, gst.LevelWarning, fmt.Sprintf("Failed to set level element to NULL state for pad\npad=%s\nerr=%v", name, err))
+	}
 	if err := e.AudioOut.AudioRtp.SetState(gst.StateNull); err != nil {
 		self.Log(CAT, gst.LevelWarning, fmt.Sprintf("Failed to set factorybin element to NULL state for pad\npad=%s\nerr=%v", name, err))
 	}
 
-	if err := self.RemoveMany(e.AudioOut.Queue, e.AudioOut.AudioRtp); err != nil {
-		self.Log(CAT, gst.LevelWarning, fmt.Sprintf("Failed to remove queue and factorybin elements from SIP IO element for pad\npad=%s\nerr=%v", name, err))
+	if err := self.RemoveMany(e.AudioOut.Queue, e.AudioOut.Level, e.AudioOut.AudioRtp); err != nil {
+		self.Log(CAT, gst.LevelWarning, fmt.Sprintf("Failed to remove queue, level and factorybin elements from SIP IO element for pad\npad=%s\nerr=%v", name, err))
 	}
 
 	if !self.RemovePad(e.AudioOut.gpad.Pad) {

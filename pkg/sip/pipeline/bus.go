@@ -82,7 +82,7 @@ func (p *Pipeline) onMessage(msg *gst.Message) bool {
 		}
 		switch name := structure.Name(); name {
 		case "level":
-			// Ignore level messages to avoid log spam
+			p.levels.observe(msg.Source(), structure)
 			return true
 		case "dtmf-event":
 			nbVal, err := structure.GetValue("number")

@@ -56,6 +56,7 @@ type AudioInTranscode struct {
 type AudioOutTranscode struct {
 	gpad     *gst.GhostPad
 	Queue    *gst.Element
+	Level    *gst.Element
 	AudioRtp *gst.Element
 	pad      *gst.Pad
 }

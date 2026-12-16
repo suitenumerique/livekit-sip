@@ -36,6 +36,8 @@ type CallStats struct {
 	TotalRxBytes      int64
 	LastSR            time.Time
 	OnHold            bool
+	LevelFromDevice   *AudioLevel
+	LevelToDevice     *AudioLevel
 }
 
 type Pipeline struct {
@@ -74,6 +76,7 @@ type Pipeline struct {
 
 	stats     atomic.Pointer[CallStats]
 	statsBusy atomic.Bool
+	levels    audioLevels
 
 	*SipIo
 	*WebrtcIo
@@ -211,6 +214,8 @@ func (p *Pipeline) getStats(pipeline *gst.Pipeline, bin statsEmitter) (*CallStat
 	}
 
 	stats.OnHold, _ = structure.GetBool("on-hold")
+	stats.LevelFromDevice = p.levels.fromDevice.snapshot()
+	stats.LevelToDevice = p.levels.toDevice.snapshot()
 	pipeline.Log(CAT, gst.LevelDebug, fmt.Sprintf("Received call stats update\nstats=%+v", stats))
 	p.stats.Store(stats)
 	return stats, nil
