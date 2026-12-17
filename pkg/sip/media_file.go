@@ -17,6 +17,8 @@ package sip
 import (
 	msdk "github.com/livekit/media-sdk"
 	"github.com/livekit/media-sdk/res"
+
+	prompts "github.com/livekit/sip/pkg/res"
 )
 
 type mediaRes struct {
@@ -27,7 +29,7 @@ type mediaRes struct {
 
 // TODO(alexfish): Move this into manager.go
 func (cm *callManager) initMediaRes() {
-	cm.res.enterPin = res.ReadOggAudioFile(res.EnterPinOgg, res.SampleRate, channels)
-	cm.res.roomJoin = res.ReadOggAudioFile(res.RoomJoinOgg, res.SampleRate, channels)
-	cm.res.wrongPin = res.ReadOggAudioFile(res.WrongPinOgg, res.SampleRate, channels)
+	cm.res.enterPin = res.ReadOggAudioFile(prompts.EnterPinOgg, res.SampleRate, channels)
+	cm.res.roomJoin = res.ReadOggAudioFile(prompts.RoomJoinOgg, res.SampleRate, channels)
+	cm.res.wrongPin = res.ReadOggAudioFile(prompts.WrongPinOgg, res.SampleRate, channels)
 }
