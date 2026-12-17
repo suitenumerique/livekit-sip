@@ -960,6 +960,28 @@ func (c *inboundCall) mediaTimeout(ctx context.Context) error {
 	return nil // logged as a warning in close
 }
 
+// sipCallIdentity appends the call ID to the dispatch identity of a call.
+func sipCallIdentity(identity string, callID LocalTag) string {
+	id := string(callID)
+	if identity == "" || id == "" || strings.HasSuffix(identity, "_"+id) {
+		return identity
+	}
+	return strings.TrimSuffix(identity, "_") + "_" + id
+}
+
+// setCallIdentity gives the participant of the call an identity of its own,
+// unless the dispatch returned a token that already sets it.
+func (c *inboundCall) setCallIdentity(rconf *RoomConfig) {
+	if rconf.Token != "" {
+		return
+	}
+	p := &rconf.Participant
+	p.Identity = sipCallIdentity(p.Identity, c.cc.ID())
+	c.state.Update(func(info *livekit.SIPCallInfo) {
+		info.ParticipantIdentity = p.Identity
+	})
+}
+
 // dispatchAttributes returns the call times for the participant. Zero times are left out.
 func (c *inboundCall) dispatchAttributes(pinEnteredAt time.Time) map[string]string {
 	attrs := make(map[string]string)
@@ -1183,6 +1205,7 @@ func (c *inboundCall) handleInvite(ctx context.Context, req *sip.Request, trunkI
 		}
 	}
 
+	c.setCallIdentity(&disp.Room)
 	p := &disp.Room.Participant
 	p.Attributes = HeadersToAttrs(p.Attributes, disp.HeadersToAttributes, disp.IncludeHeaders, c.cc, nil)
 	if disp.MaxCallDuration <= 0 || disp.MaxCallDuration > maxCallDuration {
