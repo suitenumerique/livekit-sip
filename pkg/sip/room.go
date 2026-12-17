@@ -255,6 +255,13 @@ type Room struct {
 	stopped        core.Fuse
 	closed         core.Fuse
 	stats          *RoomStats
+
+	// The audio window: only the audio of the most recent speakers is received.
+	audioLimit atomic.Int64
+	audioMu    sync.Mutex
+	audioSpoke map[string]time.Time // participant ID → last reported speaking
+	audioKick  chan struct{}
+	audioForce atomic.Bool
 }
 
 type ParticipantConfig struct {
@@ -289,6 +296,9 @@ func NewRoom(log logger.Logger, st *RoomStats) *Room {
 
 		outboundAudio: msdk.NewWriteCloserSwitch[msdk.PCM16Sample](RoomSampleRate),
 		outboundDTMF:  msdk.NewWriteCloserSwitch[string](0),
+
+		audioSpoke: make(map[string]time.Time),
+		audioKick:  make(chan struct{}, 1),
 	}
 	r.inboundDTMF = inboundDTMFWriter{send: r.SendData}
 
@@ -392,6 +402,7 @@ func (r *Room) Connect(ctx context.Context, conf *config.Config, rconf RoomConfi
 		rconf.WsUrl = conf.WsUrl
 	}
 	partConf := rconf.Participant
+	r.audioLimit.Store(int64(conf.MaxAudioParticipants))
 	r.p.Store(&ParticipantInfo{
 		RoomName: rconf.RoomName,
 		Identity: partConf.Identity,
@@ -448,6 +459,9 @@ func (r *Room) Connect(ctx context.Context, conf *config.Config, rconf RoomConfi
 	room.LocalParticipant.SetAttributes(partConf.Attributes)
 	r.ready.Break()
 	r.subscribe.Store(false) // already false, but keep for visibility
+	if r.audioLimit.Load() > 0 {
+		go r.audioWindowLoop()
+	}
 
 	// Not subscribing to any tracks just yet!
 	return nil
@@ -492,6 +506,10 @@ func (r *Room) newRoomCallback(conf *config.Config, rconf RoomConfig) *lksdk.Roo
 		},
 		OnParticipantDisconnected: func(rp *lksdk.RemoteParticipant) {
 			r.participantLeft(rp)
+			r.audioParticipantLeft(rp.SID())
+		},
+		OnActiveSpeakersChanged: func(ps []lksdk.Participant) {
+			r.audioSpeakersChanged(ps)
 		},
 		ParticipantCallback: lksdk.ParticipantCallback{
 			OnTrackPublished: func(pub *lksdk.RemoteTrackPublication, rp *lksdk.RemoteParticipant) {
@@ -501,6 +519,16 @@ func (r *Room) newRoomCallback(conf *config.Config, rconf RoomConfig) *lksdk.Roo
 					return // will subscribe later
 				}
 				r.subscribeTo(pub, rp)
+				r.kickAudioWindow(false)
+			},
+			OnTrackUnpublished: func(pub *lksdk.RemoteTrackPublication, rp *lksdk.RemoteParticipant) {
+				r.kickAudioWindow(false)
+			},
+			OnTrackMuted: func(pub lksdk.TrackPublication, p lksdk.Participant) {
+				r.kickAudioWindow(false)
+			},
+			OnTrackUnmuted: func(pub lksdk.TrackPublication, p lksdk.Participant) {
+				r.kickAudioWindow(false)
 			},
 			OnTrackSubscribed: func(track *webrtc.TrackRemote, pub *lksdk.RemoteTrackPublication, rp *lksdk.RemoteParticipant) {
 				go func() {
@@ -745,6 +773,7 @@ func (r *Room) resubscribeAfterReconnect(room *lksdk.Room) {
 	}
 	r.roomLog.Infow("re-subscribing to remote tracks after reconnect")
 	r.subscribeAll(room)
+	r.kickAudioWindow(true)
 }
 
 func (r *Room) RegisterRpcCtxMethod(method string, handler lksdk.RpcHandlerCtxFunc) error {
@@ -762,6 +791,7 @@ func (r *Room) Subscribe() {
 	}
 	r.subscribe.Store(true)
 	r.subscribeAll(room)
+	r.kickAudioWindow(false)
 }
 
 // subscribeAll subscribes to every remote audio track in the room. Safe to

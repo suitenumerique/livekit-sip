@@ -38,8 +38,9 @@ import (
 )
 
 const (
-	DefaultSIPPort    int = 5060
-	DefaultSIPPortTLS int = 5061
+	DefaultSIPPort              int = 5060
+	DefaultSIPPortTLS           int = 5061
+	DefaultMaxAudioParticipants int = 8
 )
 
 var (
@@ -148,6 +149,11 @@ type Config struct {
 	AudioDTMF              bool    `yaml:"audio_dtmf"`
 	EnableJitterBuffer     bool    `yaml:"enable_jitter_buffer"`
 	EnableJitterBufferProb float64 `yaml:"enable_jitter_buffer_prob"`
+	// MaxAudioParticipants is the number of room participants whose audio is
+	// received and mixed for the caller: the most recent speakers. The server
+	// pauses the audio of the other ones. Zero uses the default, a negative
+	// value receives every participant.
+	MaxAudioParticipants int `yaml:"max_audio_participants"`
 
 	// internal
 	ServiceName string `yaml:"-"`
@@ -220,6 +226,9 @@ func (c *Config) Init() error {
 	}
 	if c.MaxCpuUtilization <= 0 || c.MaxCpuUtilization > 1 {
 		c.MaxCpuUtilization = 0.9
+	}
+	if c.MaxAudioParticipants == 0 {
+		c.MaxAudioParticipants = DefaultMaxAudioParticipants
 	}
 
 	if err := c.InitLogger(); err != nil {
