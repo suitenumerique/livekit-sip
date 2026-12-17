@@ -52,6 +52,8 @@ const (
 	// allocated call can't inherit a port a peer is still sending stale media to.
 	DefaultRTPDrainingIdleTimeout = 30 * time.Second // release once no packets arrive for this long
 	DefaultRTPDrainingDuration    = 10 * time.Minute // hard cap on how long a port stays draining
+
+	DefaultMeetTimeout = 5 * time.Second
 )
 
 type TLSCert struct {
@@ -86,6 +88,14 @@ type TLSConfig struct {
 
 type TCPConfig struct {
 	DialPort rtcconfig.PortRange `yaml:"dial_port"`
+}
+
+// MeetConfig is the Meet join endpoint called with the PIN of a call, before
+// the dispatch rule is evaluated.
+type MeetConfig struct {
+	JoinURL   string        `yaml:"join_url"` // empty disables the call
+	AuthToken string        `yaml:"auth_token"`
+	Timeout   time.Duration `yaml:"timeout"` // default 5s
 }
 
 type Config struct {
@@ -154,6 +164,8 @@ type Config struct {
 	// pauses the audio of the other ones. Zero uses the default, a negative
 	// value receives every participant.
 	MaxAudioParticipants int `yaml:"max_audio_participants"`
+
+	Meet MeetConfig `yaml:"meet"`
 
 	// internal
 	ServiceName string `yaml:"-"`
@@ -229,6 +241,9 @@ func (c *Config) Init() error {
 	}
 	if c.MaxAudioParticipants == 0 {
 		c.MaxAudioParticipants = DefaultMaxAudioParticipants
+	}
+	if c.Meet.Timeout <= 0 {
+		c.Meet.Timeout = DefaultMeetTimeout
 	}
 
 	if err := c.InitLogger(); err != nil {

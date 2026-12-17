@@ -16,6 +16,7 @@ package config
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -29,5 +30,17 @@ func TestMaxAudioParticipantsDefault(t *testing.T) {
 		conf := &Config{MaxAudioParticipants: tc.in}
 		require.NoError(t, conf.Init())
 		require.Equal(t, tc.want, conf.MaxAudioParticipants)
+	}
+}
+
+func TestMeetTimeoutDefault(t *testing.T) {
+	for _, tc := range []struct{ in, want time.Duration }{
+		{in: 0, want: DefaultMeetTimeout},
+		{in: -time.Second, want: DefaultMeetTimeout},
+		{in: 2 * time.Second, want: 2 * time.Second},
+	} {
+		conf := &Config{Meet: MeetConfig{Timeout: tc.in}}
+		require.NoError(t, conf.Init())
+		require.Equal(t, tc.want, conf.Meet.Timeout)
 	}
 }

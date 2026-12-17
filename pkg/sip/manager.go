@@ -92,6 +92,7 @@ type callManager struct {
 	handler Handler
 	conf    *config.Config
 	sconf   *ServiceConfig
+	meet    *meetClient // nil when no Meet join URL is configured
 
 	cli *Client
 
@@ -156,6 +157,7 @@ func newCallManager(tr SIPTransport, cli *Client, region string, conf *config.Co
 		getStateHandler:    getStateHandler,
 		sealer:             sealer,
 		getRoom:            DefaultGetRoomFunc,
+		meet:               newMeetClient(conf.Meet),
 		byLocalTag:         make(map[LocalTag]*inboundCall),
 		activeCalls:        make(map[LocalTag]*outboundCall),
 		pendingTransfers:   make(map[LocalTag]*PendingTransfer),

@@ -1683,6 +1683,7 @@ func (c *inboundCall) pinPrompt(ctx context.Context, trunkID string) (disp CallD
 				c.log().Infow("Checking Pin for SIP call", "noPin", noPin)
 				// from here on the caller waits on us, not on their own input
 				dispStart := time.Now()
+				c.cm.meet.preCreateDispatchRule(ctx, c.log(), pin)
 				disp = c.cm.handler.DispatchCall(ctx, &CallInfo{
 					TrunkID:         trunkID,
 					Call:            c.call,

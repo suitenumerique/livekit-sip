@@ -63,6 +63,10 @@ log_level: debug, info, warn, or error (default info)
 sip_port: port to listen and send SIP traffic (default 5060)
 rtp_port: port to listen and send RTP traffic (default 10000-20000)
 max_audio_participants: room participants whose audio is received and mixed, the most recent speakers (default 8, -1 for all)
+meet: # optional, Meet join endpoint called with the PIN of a call before the dispatch rule is checked
+  join_url: Meet join URL, empty disables the call
+  auth_token: bearer token sent to Meet
+  timeout: request timeout (default 5s)
 psrpc: # optional gzip compression of psrpc bus payloads, see the compatibility note below
   compression:
     quality: gzip level 1-9. 0, the default, disables compression
