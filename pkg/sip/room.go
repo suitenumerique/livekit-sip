@@ -528,7 +528,7 @@ func (r *Room) newRoomCallback(conf *config.Config, rconf RoomConfig) *lksdk.Roo
 				r.kickAudioWindow(false)
 			},
 			OnTrackUnmuted: func(pub lksdk.TrackPublication, p lksdk.Participant) {
-				r.kickAudioWindow(false)
+				r.audioTrackUnmuted(pub, p)
 			},
 			OnTrackSubscribed: func(track *webrtc.TrackRemote, pub *lksdk.RemoteTrackPublication, rp *lksdk.RemoteParticipant) {
 				go func() {

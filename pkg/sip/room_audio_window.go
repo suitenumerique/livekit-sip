@@ -43,14 +43,8 @@ type audioSwitch struct {
 }
 
 // rankAudioCandidates orders the candidates by the last time their participant
-// spoke, most recent first. A muted track ranks as if its participant never
-// spoke. Ties are broken by participant ID, then by track ID.
+// spoke, most recent first. Ties are broken by participant ID, then by track ID.
 func rankAudioCandidates(cands []audioCandidate) {
-	for i := range cands {
-		if cands[i].track.IsMuted() {
-			cands[i].lastSpoke = time.Time{}
-		}
-	}
 	sort.SliceStable(cands, func(i, j int) bool {
 		a, b := cands[i], cands[j]
 		if !a.lastSpoke.Equal(b.lastSpoke) {
@@ -63,20 +57,24 @@ func rankAudioCandidates(cands []audioCandidate) {
 	})
 }
 
-// applyAudioWindow enables the audio tracks of the limit participants who spoke
-// most recently and disables the other ones. A limit of zero or less enables
-// every track. With force, every state is sent again, unchanged ones included.
-// It returns the tracks whose state changed, and the number of participants
-// enabled out of the total.
+// applyAudioWindow enables the unmuted audio tracks of the limit participants
+// who spoke most recently and disables the other unmuted ones. Muted tracks
+// stay enabled and are not counted in the limit. A limit of zero or less
+// enables every track. With force, every state is sent again, unchanged ones
+// included. It returns the tracks whose state changed, and the number of
+// participants with unmuted audio enabled out of the total.
 func applyAudioWindow(cands []audioCandidate, limit int, force bool) (switched []audioSwitch, enabled, total int) {
 	rankAudioCandidates(cands)
 	inWindow := make(map[string]bool)
 	seen := make(map[string]bool)
 	for _, c := range cands {
 		seen[c.participantID] = true
-		on := limit <= 0 || inWindow[c.participantID] || len(inWindow) < limit
-		if on {
-			inWindow[c.participantID] = true
+		on := true
+		if !c.track.IsMuted() {
+			on = limit <= 0 || inWindow[c.participantID] || len(inWindow) < limit
+			if on {
+				inWindow[c.participantID] = true
+			}
 		}
 		was := c.track.IsEnabled()
 		if was != on || force {
@@ -95,6 +93,20 @@ func recordSpeakers(spoke map[string]time.Time, sids []string, now time.Time) {
 	for i, sid := range sids {
 		spoke[sid] = now.Add(-time.Duration(i))
 	}
+}
+
+// audioTrackUnmuted records a remote participant unmuting a microphone as
+// speaking.
+func (r *Room) audioTrackUnmuted(pub lksdk.TrackPublication, p lksdk.Participant) {
+	if r.audioLimit.Load() <= 0 {
+		return
+	}
+	if _, ok := p.(*lksdk.RemoteParticipant); ok && pub.Kind() == lksdk.TrackKindAudio && pub.Source() != livekit.TrackSource_SCREEN_SHARE_AUDIO {
+		r.audioMu.Lock()
+		r.audioSpoke[p.SID()] = time.Now()
+		r.audioMu.Unlock()
+	}
+	r.kickAudioWindow(false)
 }
 
 // audioSpeakersChanged records the remote participants reported speaking.

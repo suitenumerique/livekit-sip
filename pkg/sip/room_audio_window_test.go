@@ -130,17 +130,38 @@ func TestAudioWindowFillsWithSilentParticipants(t *testing.T) {
 	require.False(t, d.enabled)
 }
 
-func TestAudioWindowMutedRanksLast(t *testing.T) {
+func TestAudioWindowMutedOutsideLimit(t *testing.T) {
 	c := newAudioWindowCase()
 	a := c.add("PA_a", 1)
 	a.muted = true
+	a.enabled = false
 	b := c.add("PA_b", 5)
 	cc := c.add("PA_c", 10)
+	d := c.add("PA_d", 20)
 
-	c.apply(2, false)
-	require.False(t, a.enabled)
+	switched, enabled, total := c.apply(2, false)
+	require.Equal(t, 2, enabled)
+	require.Equal(t, 4, total)
+	require.True(t, a.enabled)
 	require.True(t, b.enabled)
 	require.True(t, cc.enabled)
+	require.False(t, d.enabled)
+	require.Len(t, switched, 2)
+}
+
+func TestAudioWindowMutedSpeakerFreesSlot(t *testing.T) {
+	c := newAudioWindowCase()
+	a := c.add("PA_a", 1)
+	b := c.add("PA_b", -1)
+
+	c.apply(1, false)
+	require.True(t, a.enabled)
+	require.False(t, b.enabled)
+
+	a.muted = true
+	c.apply(1, false)
+	require.True(t, a.enabled)
+	require.True(t, b.enabled)
 }
 
 func TestAudioWindowWithoutLimit(t *testing.T) {
@@ -319,6 +340,24 @@ func TestRoomAudioWindowFollowsSpeakers(t *testing.T) {
 	require.Equal(t, map[string]bool{
 		mic("PA_a"): true, mic("PA_b"): false, mic("PA_c"): true, mic("PA_d"): false,
 	}, roomAudioEnabled(sdk))
+}
+
+func TestRoomAudioWindowUnmuteCountsAsSpeaking(t *testing.T) {
+	muted := audioRemote("PA_b")
+	muted.Tracks[0].Muted = true
+	r, sdk, cb := newAudioWindowRoom(t, 1, audioRemote("PA_a"), muted)
+	r.Subscribe()
+
+	cb.OnActiveSpeakersChanged(speakers(sdk, "PA_a"))
+	r.updateAudioWindow(false)
+	require.Equal(t, map[string]bool{mic("PA_a"): true, mic("PA_b"): true}, roomAudioEnabled(sdk))
+
+	unmuted := audioRemote("PA_b")
+	unmuted.Version = 1
+	sdk.OnParticipantUpdate([]*livekit.ParticipantInfo{unmuted})
+	require.Contains(t, r.audioSpoke, "PA_b")
+	r.updateAudioWindow(false)
+	require.Equal(t, map[string]bool{mic("PA_a"): false, mic("PA_b"): true}, roomAudioEnabled(sdk))
 }
 
 func TestRoomAudioWindowKeepsScreenShareAudio(t *testing.T) {
